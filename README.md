@@ -24,6 +24,43 @@ Unintentional, cloud-independent micro-automation stack for system updates for b
 - **Systemd Failure Monitoring**: Generic systemd failure notification unit (`failure-notification@.service`) that alerts on service crashes across your fleet, featuring a 600-second per-unit cooldown and journal log capture.
 - **Topic Generation Utility**: Built-in CLI tool (`updates-notify topic` or `generate-topic.sh`) to produce unique, high-entropy NTFY topic names and site configurations.
 
+## Architecture: Semantic Role Separation (`runners/` vs `src/updates_notify/`)
+
+The repository explicitly separates concerns into two distinct architectural layers:
+
+```text
+updates-notify/
+├── runners/                   # OS Execution Layer (Bash) -> /opt/updates-notify/bin/
+│   ├── apply-all-updates.sh   # Low-level package managers, flock locks, etckeeper
+│   ├── conditional-reboot.sh  # Multi-condition safety audits, pgrep -x, shutdown
+│   ├── check-updates.sh       # Distro package state queries
+│   ├── post-boot-notify.sh    # Kernel & uptime boot confirmation
+│   ├── systemd-failure-notify.sh # Service crash traps, cooldown, journalctl
+│   └── common-telemetry.sh    # Thin delegation wrappers
+│
+├── src/
+│   └── updates_notify/        # Control Plane (Python 3.9+ Stdlib) -> updates-notify.pyz
+│       ├── config.py          # Safe inert config loader (no source/eval, 0600 root check)
+│       ├── crypto.py          # Constant-time HMAC-SHA256 & persistent NonceStore
+│       ├── listener.py        # Streaming ntfy JSON daemon with fail-closed ACL & worker lock
+│       ├── telemetry.py       # urllib.request HTTP headers & in-memory tokens
+│       ├── topic_manager.py   # Structured topic generation & secret rotation
+│       └── cli.py             # Unified CLI (listen, notify, hc, action-btn, topic)
+│
+├── deploy.sh                  # Installer: builds zipapp to /opt, symlinks into /usr/local/bin
+└── units/                     # Systemd services & timers targeting /usr/local/bin symlinks
+```
+
+### 1. `runners/` — The OS Execution Layer (Bash)
+- **Role**: Direct interaction with Linux operating system primitives, distribution package managers, kernel state, and systemd units.
+- **Why Bash**: OS runners require synchronous access to native distribution tools (`apt-get`, `dpkg`, `dnf`, `rpm`), kernel locks (`exec 9>/run/*.lock; flock -n 9`), process inspection (`pgrep -x`), and system shutdown commands (`shutdown -r +5`).
+- **Production Location**: Installed to `/opt/updates-notify/bin/` and symlinked to `/usr/local/bin/`.
+
+### 2. `src/updates_notify/` — The Control Plane (Python 3.9+ Pure Stdlib)
+- **Role**: Security boundaries, persistent state management, cryptographic signing/verification, and network streaming.
+- **Why Python (Zero Dependencies)**: Stateful streaming, JSON parsing, constant-time HMAC comparison (`hmac.compare_digest`), persistent atomic disk stores (`/var/lib/updates-notify/consumed_nonces.json`), and safe inert config parsing are notoriously fragile and security-sensitive in Bash. Python eliminates shell injection and token leakage vectors while requiring zero external `pip` dependencies.
+- **Production Location**: Compiled by `runners/build-zipapp.sh` into `/opt/updates-notify/libexec/updates-notify.pyz` and symlinked to `/usr/local/bin/updates-notify`.
+
 ---
 ## Why not Ansible? 
 
@@ -112,9 +149,9 @@ If you prefer to pre-install dependencies manually before deploying:
 Use `generate-topic.sh` to generate a site configuration populated with the 3-topic fleet architecture using a flat, prefix-based namespace (`https://ntfy.sh/<16_HEX_PREFIX>-<SYSTEM_GROUP>-<SUBTOPIC>`) and an independent 256-bit `FLEET_SECRET` (for HMAC signing, never shared or derived from the topics). Providing a valid `ntfy-valid-user` is mandatory to enforce access control:
 
 ```bash
-# Syntax: ./scripts/generate-topic.sh <system-group-name> <ntfy-valid-user> [output-file]
+# Syntax: ./runners/generate-topic.sh <system-group-name> <ntfy-valid-user> [output-file]
 
-./scripts/generate-topic.sh homelab eric
+./runners/generate-topic.sh homelab eric
 # Output: Writes to site-conf/homelab/99-local.conf (chmod 0600)
 ```
 
@@ -261,16 +298,16 @@ This section will enumerate what you need to do when different security events a
 
 #### Rotating Secrets
 
-Rotate keys periodically or in emergencies using the CLI tool (`updates-notify topic` or `./scripts/generate-topic.sh`):
+Rotate keys periodically or in emergencies using the CLI tool (`updates-notify topic` or `./runners/generate-topic.sh`):
 
 ```bash
 # Routine zero-downtime rotation (24h grace window for pending buttons):
 updates-notify topic --rotate-secret homelab
-# Or via wrapper: ./scripts/generate-topic.sh --rotate-secret homelab
+# Or via wrapper: ./runners/generate-topic.sh --rotate-secret homelab
 
 # Emergency rotation (immediate revocation and replay cache flush):
 updates-notify topic --rotate-emergency homelab
-# Or via wrapper: ./scripts/generate-topic.sh --rotate-emergency homelab
+# Or via wrapper: ./runners/generate-topic.sh --rotate-emergency homelab
 ```
 
 ---

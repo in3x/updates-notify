@@ -43,7 +43,7 @@ create_new_group_interactive() {
         break
     done
 
-    "${REPO_DIR}/scripts/generate-topic.sh" "${new_group}" "${new_user}"
+    "${REPO_DIR}/runners/generate-topic.sh" "${new_group}" "${new_user}"
 
     local conf_path="${REPO_DIR}/site-conf/${new_group}/99-local.conf"
 
@@ -628,22 +628,22 @@ merge_config_settings() {
 
 # 4. Install Executable Scripts & Python Control Plane into /opt/updates-notify
 echo "-> Building and installing standalone zipapp in /opt/updates-notify/libexec/"
-"${REPO_DIR}/scripts/build-zipapp.sh" "${REPO_DIR}/dist/updates-notify.pyz"
+"${REPO_DIR}/runners/build-zipapp.sh" "${REPO_DIR}/dist/updates-notify.pyz"
 install -d -m 0755 /opt/updates-notify/libexec
 install_file_safely "${REPO_DIR}/dist/updates-notify.pyz" "/opt/updates-notify/libexec/updates-notify.pyz" 0755
 
-echo "-> Checking and installing scripts in /opt/updates-notify/bin/"
+echo "-> Checking and installing runners in /opt/updates-notify/bin/"
 install -d -m 0755 /opt/updates-notify/bin
-install_file_safely "${REPO_DIR}/scripts/common-telemetry.sh" "/opt/updates-notify/bin/common-telemetry.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/apt-post-install-telemetry.sh" "/opt/updates-notify/bin/apt-post-install-telemetry.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/conditional-reboot.sh" "/opt/updates-notify/bin/conditional-reboot.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/check-updates.sh" "/opt/updates-notify/bin/check-updates.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/post-boot-notify.sh" "/opt/updates-notify/bin/post-boot-notify.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/systemd-failure-notify.sh" "/opt/updates-notify/bin/systemd-failure-notify.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/pending-updates-digest.sh" "/opt/updates-notify/bin/pending-updates-digest.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/apply-all-updates.sh" "/opt/updates-notify/bin/apply-all-updates.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/remote-update-listener.sh" "/opt/updates-notify/bin/remote-update-listener.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/generate-topic.sh" "/opt/updates-notify/bin/generate-topic.sh" 0755
+install_file_safely "${REPO_DIR}/runners/common-telemetry.sh" "/opt/updates-notify/bin/common-telemetry.sh" 0755
+install_file_safely "${REPO_DIR}/runners/apt-post-install-telemetry.sh" "/opt/updates-notify/bin/apt-post-install-telemetry.sh" 0755
+install_file_safely "${REPO_DIR}/runners/conditional-reboot.sh" "/opt/updates-notify/bin/conditional-reboot.sh" 0755
+install_file_safely "${REPO_DIR}/runners/check-updates.sh" "/opt/updates-notify/bin/check-updates.sh" 0755
+install_file_safely "${REPO_DIR}/runners/post-boot-notify.sh" "/opt/updates-notify/bin/post-boot-notify.sh" 0755
+install_file_safely "${REPO_DIR}/runners/systemd-failure-notify.sh" "/opt/updates-notify/bin/systemd-failure-notify.sh" 0755
+install_file_safely "${REPO_DIR}/runners/pending-updates-digest.sh" "/opt/updates-notify/bin/pending-updates-digest.sh" 0755
+install_file_safely "${REPO_DIR}/runners/apply-all-updates.sh" "/opt/updates-notify/bin/apply-all-updates.sh" 0755
+install_file_safely "${REPO_DIR}/runners/remote-update-listener.sh" "/opt/updates-notify/bin/remote-update-listener.sh" 0755
+install_file_safely "${REPO_DIR}/runners/generate-topic.sh" "/opt/updates-notify/bin/generate-topic.sh" 0755
 
 echo "-> Creating symlinks in /usr/local/bin/"
 install -d -m 0755 /usr/local/bin
@@ -685,7 +685,7 @@ CONF_FILE="/etc/conditional-reboot.conf.d/99-local.conf"
 SITE_CONF_DIR="${REPO_DIR}/site-conf/${SYSTEM_GROUP}"
 if [[ ! -d "${SITE_CONF_DIR}" ]]; then
     echo "Error: Site configuration directory not found: ${SITE_CONF_DIR}" >&2
-    echo "Generate it first using: ./scripts/generate-topic.sh ${SYSTEM_GROUP}" >&2
+    echo "Generate it first using: ./runners/generate-topic.sh ${SYSTEM_GROUP}" >&2
     exit 1
 fi
 
@@ -699,7 +699,7 @@ else
         SOURCE_CONF="${conf_matches[0]}"
     else
         echo "Error: No configuration file (.conf) found in ${SITE_CONF_DIR}." >&2
-        echo "Generate it first using: ./scripts/generate-topic.sh ${SYSTEM_GROUP}" >&2
+        echo "Generate it first using: ./runners/generate-topic.sh ${SYSTEM_GROUP}" >&2
         exit 1
     fi
 fi

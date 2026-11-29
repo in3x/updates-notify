@@ -21,8 +21,8 @@ _dispatch_pyz() {
         "${SCRIPT_DIR}/../dist/updates-notify.pyz" "$@"
     elif [[ -f "${SCRIPT_DIR}/../dist/updates-notify.pyz" ]]; then
         python3 "${SCRIPT_DIR}/../dist/updates-notify.pyz" "$@"
-    elif [[ -d "${SCRIPT_DIR}/../updates_notify" ]]; then
-        PYTHONPATH="${SCRIPT_DIR}/.." python3 -m updates_notify.cli "$@"
+    elif [[ -d "${SCRIPT_DIR}/../src/updates_notify" ]]; then
+        PYTHONPATH="${SCRIPT_DIR}/../src" python3 -m updates_notify.cli "$@"
     else
         echo "Error: updates-notify.pyz not found." >&2
         return 1

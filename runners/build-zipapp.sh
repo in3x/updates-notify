@@ -15,7 +15,7 @@ mkdir -p "$(dirname "${OUTPUT_FILE}")"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 
-cp -r "${REPO_DIR}/updates_notify" "${STAGE_DIR}/"
+cp -r "${REPO_DIR}/src/updates_notify" "${STAGE_DIR}/"
 
 echo "==> Building standalone zipapp: ${OUTPUT_FILE}"
 python3 -m zipapp \

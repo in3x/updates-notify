@@ -12,8 +12,8 @@
 #   Subtopics:   -alerts, -reboot, -control
 #
 # USAGE:
-#   Interactive menu:  ./scripts/migrate-topics.sh
-#   Direct execution:  ./scripts/migrate-topics.sh <system-group-name>
+#   Interactive menu:  ./runners/migrate-topics.sh
+#   Direct execution:  ./runners/migrate-topics.sh <system-group-name>
 #
 # NOTE:
 #   This is a standalone migration tool. It can be safely archived or deleted
@@ -213,4 +213,4 @@ echo "  2. Deploy updated topics to managed hosts:"
 echo "     sudo ./deploy.sh ${SYSTEM_GROUP}"
 echo ""
 echo "  3. Once all hosts and clients are updated, delete this migration tool:"
-echo "     rm ./scripts/migrate-topics.sh"
+echo "     rm ./runners/migrate-topics.sh"

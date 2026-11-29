@@ -219,7 +219,7 @@ To enable HMAC-SHA256 signature verification on your fleet:
 
 1. **Generate a site configuration with a unique secret**:
    ```bash
-   ./scripts/generate-topic.sh homelab eric
+   ./runners/generate-topic.sh homelab eric
    ```
    This generates `site-conf/homelab/99-local.conf` with a cryptographically random 256-bit `FLEET_SECRET` and timestamp `FLEET_SECRET_CREATED_DATE`.
 
@@ -237,7 +237,7 @@ Secrets should be rotated periodically (e.g., every 6–12 months) or immediatel
 ### A. Routine Rotation (`--rotate-secret`)
 For scheduled rotations without disrupting active mobile notifications:
 ```bash
-./scripts/generate-topic.sh --rotate-secret homelab
+./runners/generate-topic.sh --rotate-secret homelab
 ```
 
 - **Dual-Key Staging**: Shifts the current key to `FLEET_SECRET_PREVIOUS` and sets a new `FLEET_SECRET`.
@@ -250,7 +250,7 @@ For scheduled rotations without disrupting active mobile notifications:
 For immediate containment of a compromised credential or token:
 ```bash
 updates-notify topic --rotate-emergency homelab
-# Or via wrapper: ./scripts/generate-topic.sh --rotate-emergency homelab
+# Or via wrapper: ./runners/generate-topic.sh --rotate-emergency homelab
 ```
 
 - **Zero Grace Window**: Immediately purges `FLEET_SECRET_PREVIOUS` and generates a fresh `FLEET_SECRET`.

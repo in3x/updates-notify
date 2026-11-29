@@ -5,10 +5,16 @@ import os
 import shutil
 import socket
 import stat
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+
+# Ensure src/ is on sys.path for direct test discovery
+src_dir = Path(__file__).resolve().parent.parent / "src"
+if str(src_dir) not in sys.path:
+    sys.path.insert(0, str(src_dir))
 
 from updates_notify.config import ConfigSecurityError, load_config
 from updates_notify.crypto import (

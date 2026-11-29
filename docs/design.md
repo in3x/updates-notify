@@ -1,29 +1,55 @@
 # Automated Security Patching & Reboot Orchestration
 Design notes.
-## Repository Layout
-- `updates_notify/`: Python 3.9+ control plane package (pure standard library; zero third-party dependencies):
-  - `config.py`: Safe inert configuration loader (validates `0600` permissions and `uid=0` ownership without executing `source`).
-  - `crypto.py`: Single-pass constant-time HMAC-SHA256 signing/verification and persistent replay store (`/var/lib/updates-notify/consumed_nonces.json`).
-  - `telemetry.py`: In-memory `ntfy` and Healthchecks.io dispatcher using `urllib.request`.
-  - `listener.py`: Streaming `ntfy` JSON daemon with fail-closed ACL and non-blocking asynchronous execution lock.
-  - `topic_manager.py`: Structured topic and fleet secret lifecycle manager (atomic config updates and backups).
-  - `cli.py`: Unified CLI entrypoint (`listen`, `notify`, `hc`, `action-btn`, `topic`, `--version`).
-- `scripts/build-zipapp.sh`: Automated builder packaging `updates_notify/` into `/usr/local/libexec/updates-notify.pyz`.
-- `scripts/common-telemetry.sh`: Shared telemetry wrapper delegating NTFY dispatch and actions to `updates-notify.pyz`.
-- `scripts/check-updates.sh`: Dedicated pipeline to check for outstanding package updates and dispatch telemetry.
-- `scripts/conditional-reboot.sh`: Core logic for checking reboot flags (`/run/reboot-required` / `needs-restarting -r`), user sessions, process locks, and scheduling reboots.
-- `scripts/pending-updates-digest.sh`: Weekly Friday digest notifying of outstanding pending package updates.
-- `scripts/apply-all-updates.sh`: Non-interactive full package upgrade runner with real-time telemetry.
-- `scripts/remote-update-listener.sh`: Backward-compatible wrapper delegating to `updates-notify.pyz listen`.
-- `scripts/generate-topic.sh`: Backward-compatible wrapper delegating to `updates-notify.pyz topic`.
-- `scripts/apt-post-install-telemetry.sh`: Post-install execution hook for APT-based hosts.
-- `scripts/post-boot-notify.sh`: Startup service confirming boot success, running kernel, and uptime.
-- `scripts/systemd-failure-notify.sh`: Systemd unit failure notification dispatcher with 600s cooldown and journal log capture.
-- `units/`: Timer and service definitions for systemd reboot orchestration, update checking, digests, and remote listeners.
-- `apt/apt.conf.d/99unattended-upgrades-local`: Debian/Ubuntu package manager local overrides.
-- `dnf/99-dnf-automatic-local.conf`: RHEL/CentOS package manager local overrides.
-- `docs/anti-patterns.md`: Summary of evaluated and rejected architectural anti-patterns.
-- `docs/future-problems.md`: Operational backlog on session disambiguation and two-tier soft block bypass models.
+
+## Repository Layout & Architectural Role Separation
+
+The codebase is organized into two distinct operational and architectural tiers:
+
+```text
+updates-notify/
+├── runners/                   # OS Execution Layer (Bash) -> installed to /opt/updates-notify/bin/
+│   ├── apply-all-updates.sh   # Full non-interactive package upgrade runner with flock lock
+│   ├── conditional-reboot.sh  # Multi-condition reboot evaluation, exact process matching, flock lock
+│   ├── check-updates.sh       # Daily pending update scanner and action button dispatcher
+│   ├── pending-updates-digest.sh # Weekly digest notifier
+│   ├── post-boot-notify.sh    # Startup service confirming boot success, running kernel, and uptime
+│   ├── systemd-failure-notify.sh # Service failure notification dispatcher with 600s cooldown
+│   ├── build-zipapp.sh        # Automated builder packaging src/updates_notify into updates-notify.pyz
+│   ├── common-telemetry.sh    # Thin backward-compatible wrapper delegating to updates-notify.pyz
+│   ├── remote-update-listener.sh # Backward-compatible wrapper delegating to updates-notify.pyz listen
+│   ├── generate-topic.sh      # Backward-compatible wrapper delegating to updates-notify.pyz topic
+│   └── apt-post-install-telemetry.sh # Post-install hook for APT hosts
+│
+├── src/
+│   └── updates_notify/        # Control Plane Package (Python 3.9+ Stdlib) -> updates-notify.pyz
+│       ├── config.py          # Inert config loader (validates 0600 permissions & root ownership without source)
+│       ├── crypto.py          # Single-pass HMAC-SHA256, 24h rotation window, persistent NonceStore
+│       ├── telemetry.py       # In-memory ntfy and Healthchecks.io dispatcher using urllib.request
+│       ├── listener.py        # Streaming ntfy JSON daemon with fail-closed ACL & async worker lock
+│       ├── topic_manager.py   # Structured topic and fleet secret lifecycle manager (atomic config updates)
+│       └── cli.py             # Unified CLI entrypoint (listen, notify, hc, action-btn, topic, --version)
+│
+├── deploy.sh                  # Root installer (builds zipapp to /opt, installs runners, creates symlinks)
+├── conf/                      # Upstream canonical configuration templates (99-local.conf.example)
+├── site-conf/                 # Concrete site profiles per environment (excluded from Git)
+├── units/                     # Canonical systemd service and timer definitions
+├── apt/apt.conf.d/            # Debian/Ubuntu package manager local overrides
+├── dnf/                       # RHEL/CentOS package manager local overrides
+├── tests/                     # Automated security & regression test suite (test_security.py)
+├── docs/anti-patterns.md      # Summary of evaluated and rejected architectural anti-patterns
+└── docs/future-problems.md    # Operational backlog on session disambiguation and bypass models
+
+---
+
+### Architectural Tier 1: The OS Execution Layer (`runners/` — Bash)
+- **Primary Domain**: Interfacing directly with Linux kernel primitives, systemd units, and package managers.
+- **Why Bash**: OS execution runners need synchronous execution, direct file descriptor manipulation for kernel flock locks (`exec 9>/run/*.lock; flock -n 9`), native package manager execution (`apt-get`, `dpkg`, `dnf`), process inspection (`pgrep -x`), and invocation of system shutdown tools (`shutdown -r +5`).
+- **Deployment**: Installed self-contained into `/opt/updates-notify/bin/` with entrypoint symlinks in `/usr/local/bin/`.
+
+### Architectural Tier 2: The Control Plane (`src/updates_notify/` — Python 3.9+ Stdlib)
+- **Primary Domain**: High-level state management, security boundaries, cryptography, and network streaming.
+- **Why Python Standard Library**: Stateful HTTP streaming, constant-time cryptographic verification (`hmac.compare_digest`), persistent atomic JSON stores (`/var/lib/updates-notify/consumed_nonces.json`), and safe inert config parsing without `source` or `eval` are robust and secure in Python. Requiring zero third-party `pip` packages ensures complete independence from external package registries.
+- **Deployment**: Compiled by `runners/build-zipapp.sh` into a standalone zipapp executable at `/opt/updates-notify/libexec/updates-notify.pyz` and symlinked to `/usr/local/bin/updates-notify`.
 
 ---
 
