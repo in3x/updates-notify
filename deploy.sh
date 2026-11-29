@@ -122,8 +122,90 @@ if [[ -z "${SYSTEM_GROUP}" ]]; then
     fi
 fi
 
+# Preflight Python 3.9+ Dependency Verification
+ensure_python_dependencies() {
+    echo "-> Preflight: Verifying Python 3.9+ runtime and dependencies..."
+
+    # 1. Ensure python3 is installed
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "   Installing python3..."
+        if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y python3 python3-pip
+        elif command -v dnf >/dev/null 2>&1; then
+            dnf install -y python3 python3-pip
+        else
+            echo "Error: Neither apt-get nor dnf found. Cannot install python3." >&2
+            exit 1
+        fi
+    fi
+
+    # Verify python3 version >= 3.9
+    local py_ok
+    py_ok=$(python3 -c 'import sys; print(1 if sys.version_info >= (3, 9) else 0)' 2>/dev/null || echo 0)
+    if [[ "${py_ok}" != "1" ]]; then
+        echo "Error: Python 3.9+ is required, but $(python3 --version 2>&1) was found." >&2
+        exit 1
+    fi
+
+    # 2. Iterate through required modules: <import_name>:<debian_pkg>:<rhel_pkg>:<pip_pkg>
+    local -a required_modules=(
+        "urllib.request:python3:python3:urllib3"
+        "json:python3:python3:json"
+        "hmac:python3:python3:hmac"
+        "hashlib:python3:python3:hashlib"
+        "secrets:python3:python3:secrets"
+        "zipapp:python3:python3:zipapp"
+    )
+
+    for entry in "${required_modules[@]}"; do
+        IFS=":" read -r mod_import deb_pkg rhel_pkg pip_pkg <<< "${entry}"
+        if ! python3 -c "import ${mod_import}" >/dev/null 2>&1; then
+            echo "   Missing Python module '${mod_import}'. Attempting installation via OS package manager..."
+            local installed_via_os=0
+
+            if command -v apt-get >/dev/null 2>&1 && [[ -n "${deb_pkg}" ]]; then
+                export DEBIAN_FRONTEND=noninteractive
+                if apt-get install -y "${deb_pkg}" >/dev/null 2>&1; then
+                    installed_via_os=1
+                fi
+            elif command -v dnf >/dev/null 2>&1 && [[ -n "${rhel_pkg}" ]]; then
+                if dnf install -y "${rhel_pkg}" >/dev/null 2>&1; then
+                    installed_via_os=1
+                fi
+            fi
+
+            # Fall back to pip3 install --user only if no OS package was available/successful
+            if (( installed_via_os == 0 )) || ! python3 -c "import ${mod_import}" >/dev/null 2>&1; then
+                echo "   OS package install unavailable or failed. Falling back to pip3 install --user..."
+                if command -v pip3 >/dev/null 2>&1; then
+                    local pip_flags=("--user")
+                    if pip3 install --help 2>&1 | grep -q -- '--break-system-packages'; then
+                        pip_flags+=("--break-system-packages")
+                    fi
+                    pip3 install "${pip_flags[@]}" "${pip_pkg}"
+                else
+                    echo "Error: pip3 is not installed to install '${pip_pkg}'." >&2
+                    exit 1
+                fi
+            fi
+
+            # Re-test module import
+            if ! python3 -c "import ${mod_import}" >/dev/null 2>&1; then
+                echo "Error: Failed to satisfy Python dependency '${mod_import}'." >&2
+                exit 1
+            fi
+        fi
+    done
+
+    echo "   [OK] Python 3.9+ runtime and dependencies verified."
+}
+
 echo "==> Deploying updates-notify pipeline to system..."
 echo "    System Group: ${SYSTEM_GROUP}"
+
+ensure_python_dependencies
 
 # 2. Check and Automatically Install Prerequisites (RHEL/Ubuntu)
 echo "-> Checking and ensuring prerequisites are installed..."
@@ -544,7 +626,12 @@ merge_config_settings() {
     rm -f "${tmp_file}"
 }
 
-# 4. Install Executable Scripts
+# 4. Install Executable Scripts & Python Control Plane
+echo "-> Building and installing standalone zipapp in /usr/local/libexec/"
+"${REPO_DIR}/scripts/build-zipapp.sh" "${REPO_DIR}/dist/updates-notify.pyz"
+install -d -m 0755 /usr/local/libexec
+install_file_safely "${REPO_DIR}/dist/updates-notify.pyz" "/usr/local/libexec/updates-notify.pyz" 0755
+
 echo "-> Checking and installing scripts in /usr/local/bin/"
 install_file_safely "${REPO_DIR}/scripts/common-telemetry.sh" "/usr/local/bin/common-telemetry.sh" 0755
 install_file_safely "${REPO_DIR}/scripts/apt-post-install-telemetry.sh" "/usr/local/bin/apt-post-install-telemetry.sh" 0755
@@ -555,6 +642,7 @@ install_file_safely "${REPO_DIR}/scripts/systemd-failure-notify.sh" "/usr/local/
 install_file_safely "${REPO_DIR}/scripts/pending-updates-digest.sh" "/usr/local/bin/pending-updates-digest.sh" 0755
 install_file_safely "${REPO_DIR}/scripts/apply-all-updates.sh" "/usr/local/bin/apply-all-updates.sh" 0755
 install_file_safely "${REPO_DIR}/scripts/remote-update-listener.sh" "/usr/local/bin/remote-update-listener.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/generate-topic.sh" "/usr/local/bin/generate-topic.sh" 0755
 
 # 5. Create Configuration Directory & Merge Configuration
 echo "-> Checking configuration in /etc/conditional-reboot.conf.d/"

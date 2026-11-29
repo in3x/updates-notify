@@ -6,6 +6,11 @@ site-conf/*
 *.bak
 *~
 
+# Python cache files
+__pycache__/
+*.py[cod]
+*$py.class
+
 # Exclude Zed editor standards, skills, and agent instructions
 .agents/
 AGENTS.md
