@@ -1,25 +1,27 @@
 # Automated Security Patching & Reboot Orchestration
 
-Unintentional, cloud-independent micro-automation stack for system updates for both security and outstanding packages, supporting Ubuntu (22.04+) and RHEL (8+).
+Unintentional, cloud-independent micro-automation stack for system updates for both security and outstanding packages, supporting Ubuntu (22.04+) and RHEL (9+). Baseline requirements: Linux with Python 3.9+ (standard library only).
 
 ## Features
 
-- **Cross-Distribution Support**: Native support for Ubuntu/Debian (`apt`, `unattended-upgrades`) and RHEL/CentOS (`dnf`, `dnf-automatic`, `needs-restarting`).
+- **Cross-Distribution Support**: Native support for Ubuntu/Debian (`apt`, `unattended-upgrades`) and RHEL/CentOS (`dnf`, `dnf-automatic`, `needs-restarting`) on Ubuntu 22.04+ and RHEL 9+ (Python 3.9+ baseline).
+- **Python 3.9+ Pure Stdlib Control Plane**: Stateless and stateful network streaming, cryptographic verification, and topic lifecycle management are packaged in a zero-dependency Python 3.9+ package (`updates_notify/`) and deployed as a standalone executable zipapp (`/usr/local/libexec/updates-notify.pyz`), while preserving thin backward-compatible Bash wrappers in `/usr/local/bin/`.
 - **Security and Outstanding Updates Monitoring**: Scans repositories daily for pending upgrades with detailed package counts and summaries.
-- **Interactive NTFY Action Buttons**: Trigger remote, non-interactive package upgrades (`[🚀 Apply All Updates]`) directly from mobile or desktop notifications without opening SSH. Design notes are found at: [Notification Timing & NTFY Action Buttons](docs/design.md#notification-timing-ntfy-action=buttons)
+- **Interactive NTFY Action Buttons**: Trigger remote, non-interactive package upgrades (`[🚀 Apply All Updates]`) directly from mobile or desktop notifications without opening SSH. Design notes are found at: [Notification Timing & NTFY Action Buttons](docs/design.md#notification-timing-ntfy-action-buttons)
 - **3-Topic Notification Channels**: Routes messages to dedicated topics (`alerts`, `reboot`, and `control`) so critical alarms override Do-Not-Disturb while daily updates remain quiet. See design notes: [3-Topic Fleet Architecture & Watchdog Routing](docs/design.md#3-topic-fleet-architecture--watchdog-routing).
 - **Post-Boot Confirmation Telemetry**: Startup service (`post-boot-notify.service`) dispatches an immediate confirmation to the reboot topic when a node returns online, reporting kernel version and uptime.
 - **Safety-First Reboot Orchestration**: Enforces strict maintenance windows, verifies absence of active non-root SSH users, checks blocked background tasks, and verifies package manager locks before restarting. Design notes are found at: [Collision Prevention & Orchestration Safety](docs/design.md#collision-prevention--orchestration-safety).
+- **Concurrency Locks**: Uses kernel-level non-blocking file locks (`flock`) on `/run/apply-all-updates.lock` and `/run/conditional-reboot.lock` to prevent parallel execution collisions.
 - **Multi-Condition Audit & In-Window Silent Retries**: Audits all active blocking conditions without early exit, logs historical snapshots to `/var/log/reboot-blocks.log`, and retries silently every 15 minutes during the maintenance window to reboot automatically as soon as transient blocks clear.
 - **5-Minute Pre-Reboot Grace Period**: Broadcasts high-priority alert notifications before reboot, giving operators time to cancel (`shutdown -c`) if needed.
 - **Package-Level Audit Logging**: Identifies and logs the specific packages triggering the reboot need (from `/run/reboot-required.pkgs` or `needs-restarting`).
 - **Failure Quarantine & Alerting**: Halts automated reboots if prior package installations failed, dispatching urgent alerts to NTFY and Healthchecks.io.
 - **Decoupled Pipelines**: Separates pending update scanning from conditional reboot evaluation, preventing false alarms and execution collisions. Design notes are found at: [Pipeline Architecture & Decoupled Design documentation](docs/design.md#pipeline-architecture--decoupled-design).
 - **Safe Configuration Deployment**: `deploy.sh` merges new template options into active configs without overwriting local customizations, creating timestamped backups (`.YYYYMMDD-HHMMSS.bak`, Configurable backup retention count.).
-- **Cryptographic Remote Security**: HMAC-SHA256 signed action buttons, one-time anti-replay nonce tracking, 24-hour expiration TTL, and `clear=true` notification auto-dismissal allow safe execution over public notification channels. See the [Security Architecture & Hardening Guide](docs/security.md).
-- **Dual-Key Secret Rotation**: Seamless zero-downtime routine rotation (`--rotate-secret`) and immediate-lockout emergency rotation (`--rotate-emergency`) built into `generate-topic.sh`.
-- **Systemd Failure Monitoring**: Generic systemd failure notification unit (`failure-notification@.service`) that alerts on service crashes across your fleet.
-- **Topic Generation Utility**: Built-in CLI tool (`generate-topic.sh`) to produce unique, high-entropy NTFY topic names and site configurations.
+- **Cryptographic Remote Security**: Single-pass in-memory HMAC-SHA256 signed action buttons, persistent replay protection store (`/var/lib/updates-notify/consumed_nonces.json`, `0600` with 86400s pruning), 24-hour expiration TTL, fail-closed `NTFY_VALID_USER` ACL, and `clear=true` notification auto-dismissal allow safe execution over public notification channels. See the [Security Architecture & Hardening Guide](docs/security.md).
+- **Dual-Key Secret Rotation**: Seamless zero-downtime routine rotation (`--rotate-secret`) and immediate-lockout emergency rotation (`--rotate-emergency`) built into `updates-notify topic` and `generate-topic.sh`.
+- **Systemd Failure Monitoring**: Generic systemd failure notification unit (`failure-notification@.service`) that alerts on service crashes across your fleet, featuring a 600-second per-unit cooldown and journal log capture.
+- **Topic Generation Utility**: Built-in CLI tool (`updates-notify topic` or `generate-topic.sh`) to produce unique, high-entropy NTFY topic names and site configurations.
 
 ---
 ## Why not Ansible? 
@@ -55,29 +57,29 @@ The deployment process is as automated as one reasonably can. The deployment pro
 
 If you prefer to pre-install dependencies manually before deploying:
 
-- **RHEL 8 / 9 / 10+ & Clones (Rocky, Alma, CentOS Stream):**
+- **RHEL 9 / 10+ & Clones (Rocky, Alma, CentOS Stream):**
     ```bash
-    # 1. Resolve RHEL major version (8, 9, 10, etc.) from /etc/os-release
+    # 1. Resolve RHEL major version (9, 10, etc.) from /etc/os-release
     rhel_ver=$(. /etc/os-release && echo "${VERSION_ID%%.*}")
 
-    # 2. Enable CodeReady Linux Builder (CRB) / PowerTools (RHEL 8 clones)
+    # 2. Enable CodeReady Linux Builder (CRB)
     if command -v subscription-manager >/dev/null 2>&1; then
         sudo subscription-manager repos --enable "codeready-builder-for-rhel-${rhel_ver}-$(arch)-rpms"
     elif command -v crb >/dev/null 2>&1; then
         sudo FORCE_DNF=1 /usr/bin/crb enable
     else
-        sudo dnf config-manager --set-enabled powertools 2>/dev/null || sudo dnf config-manager --set-enabled crb 2>/dev/null
+        sudo dnf config-manager --set-enabled crb 2>/dev/null
     fi
 
     # 3. Enable EPEL (required for etckeeper)
     sudo dnf install -y epel-release 2>/dev/null || \
     sudo dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${rhel_ver}.noarch.rpm"
 
-    # 4. Install package utilities, version control, cryptographic, and testing tools
+    # 4. Install Python 3.9+, package utilities, version control, cryptographic, and testing tools
     if (( rhel_ver >= 10 )); then
-        sudo dnf install -y dnf-plugins-core etckeeper git openssl curl faketime
+        sudo dnf install -y python3 python3-pip dnf-plugins-core etckeeper git openssl curl faketime
     else
-        sudo dnf install -y dnf-utils dnf-automatic etckeeper git openssl curl faketime
+        sudo dnf install -y python3 python3-pip dnf-utils dnf-automatic etckeeper git openssl curl faketime
     fi
 
     # 5. Initialize etckeeper (only if /etc/.git does not already exist)
@@ -87,13 +89,13 @@ If you prefer to pre-install dependencies manually before deploying:
     fi
     ```
 
-- **Ubuntu / Debian Hosts:**
+- **Ubuntu / Debian Hosts (Ubuntu 22.04+, Debian 12+):**
     ```bash
     # 1. Update package indexes
     sudo apt-get update -qq
 
-    # 2. Install unattended upgrades, version control, cryptographic, and testing tools
-    sudo apt-get install -y unattended-upgrades etckeeper git openssl curl faketime
+    # 2. Install Python 3.9+, unattended upgrades, version control, cryptographic, and testing tools
+    sudo apt-get install -y python3 python3-pip unattended-upgrades etckeeper git openssl curl faketime
 
     # 3. Initialize etckeeper (only if /etc/.git does not already exist)
     if [[ ! -d /etc/.git && ! -d /etc/.hg && ! -d /etc/.bzr ]]; then
@@ -258,14 +260,16 @@ This section will enumerate what you need to do when different security events a
 
 #### Rotating Secrets
 
-Rotate keys periodically or in emergencies using `generate-topic.sh`:
+Rotate keys periodically or in emergencies using the CLI tool (`updates-notify topic` or `./scripts/generate-topic.sh`):
 
 ```bash
 # Routine zero-downtime rotation (24h grace window for pending buttons):
-./scripts/generate-topic.sh --rotate-secret homelab
+updates-notify topic --rotate-secret homelab
+# Or via wrapper: ./scripts/generate-topic.sh --rotate-secret homelab
 
-# Emergency rotation (immediate revocation and lockout):
-./scripts/generate-topic.sh --rotate-emergency homelab
+# Emergency rotation (immediate revocation and replay cache flush):
+updates-notify topic --rotate-emergency homelab
+# Or via wrapper: ./scripts/generate-topic.sh --rotate-emergency homelab
 ```
 
 ---
@@ -282,8 +286,8 @@ Restart it only when:
 - **Credentials or topics change in `99-local.conf`**:
   - Rotated `FLEET_SECRET`
   - Changed `NTFY_CONTROL_TOPIC`, `NTFY_TOKEN`, or `NTFY_VALID_USER`
-- **Listener code is updated on disk**:
-  - Modified `/usr/local/bin/remote-update-listener.sh` or `/usr/local/bin/common-telemetry.sh`
+- **Listener code or zipapp is updated on disk**:
+  - Modified `/usr/local/libexec/updates-notify.pyz`, `/usr/local/bin/remote-update-listener.sh`, or `/usr/local/bin/common-telemetry.sh`
 
 ```bash
 sudo systemctl restart remote-update-listener.service
@@ -301,7 +305,7 @@ These services do not run in the background. Systemd starts them fresh whenever 
 
 ### 3. Reloading Timers (`*.timer`)
 
-Timers only need to be reloaded if you modify their execution schedule inside the `/etc/systemd/system/*.timer` file itself (e.g. changing `OnCalendar=`):
+Timers only need to be reloaded if you modify their execution schedule inside the `/etc/systemd/system/*.timer` file itself (e.g. changing `OnCalendar=*-*-* 02,03,04:00,15,30,45:00`):
 
 ```bash
 sudo systemctl daemon-reload
@@ -315,7 +319,8 @@ sudo systemctl restart conditional-reboot.timer
 | **Edited maintenance windows / blocked processes in `99-local.conf`** | ❌ **No** | Nothing (read fresh on next run). |
 | **Rotated `FLEET_SECRET` or changed `NTFY_CONTROL_TOPIC`** | ✅ **Yes** | `sudo systemctl restart remote-update-listener.service` |
 | **Edited scripts (`conditional-reboot.sh`, `check-updates.sh`)** | ❌ **No** | Nothing (read fresh on next run). |
-| **Edited `remote-update-listener.sh`** | ✅ **Yes** | `sudo systemctl restart remote-update-listener.service` |
-| **Ran `generate-topic.sh --rotate-secret`** | ✅ **Handled** | The script prompts and restarts it automatically. |
+| **Updated `updates-notify.pyz` or `remote-update-listener.sh`** | ✅ **Yes** | `sudo systemctl restart remote-update-listener.service` |
+| **Ran `updates-notify topic --rotate-secret`** | ✅ **Handled** | The script prompts and restarts it automatically. |
 | **Ran `sudo ./deploy.sh <group>`** | ✅ **Handled** | `deploy.sh` automatically reloads daemon and restarts the listener. |
+| **Changed timer schedule (`.timer`)** | ✅ **Yes** | `sudo systemctl daemon-reload && sudo systemctl restart <name>.timer` |
 | **Changed timer schedule (`.timer`)** | ✅ **Yes** | `sudo systemctl daemon-reload && sudo systemctl restart <name>.timer` |

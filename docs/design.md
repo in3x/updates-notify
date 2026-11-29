@@ -1,16 +1,24 @@
 # Automated Security Patching & Reboot Orchestration
 Design notes.
 ## Repository Layout
-- `scripts/common-telemetry.sh`: Shared telemetry, NTFY dispatch, pending package queries, and failure handling routines.
+- `updates_notify/`: Python 3.9+ control plane package (pure standard library; zero third-party dependencies):
+  - `config.py`: Safe inert configuration loader (validates `0600` permissions and `uid=0` ownership without executing `source`).
+  - `crypto.py`: Single-pass constant-time HMAC-SHA256 signing/verification and persistent replay store (`/var/lib/updates-notify/consumed_nonces.json`).
+  - `telemetry.py`: In-memory `ntfy` and Healthchecks.io dispatcher using `urllib.request`.
+  - `listener.py`: Streaming `ntfy` JSON daemon with fail-closed ACL and non-blocking asynchronous execution lock.
+  - `topic_manager.py`: Structured topic and fleet secret lifecycle manager (atomic config updates and backups).
+  - `cli.py`: Unified CLI entrypoint (`listen`, `notify`, `hc`, `action-btn`, `topic`, `--version`).
+- `scripts/build-zipapp.sh`: Automated builder packaging `updates_notify/` into `/usr/local/libexec/updates-notify.pyz`.
+- `scripts/common-telemetry.sh`: Shared telemetry wrapper delegating NTFY dispatch and actions to `updates-notify.pyz`.
 - `scripts/check-updates.sh`: Dedicated pipeline to check for outstanding package updates and dispatch telemetry.
 - `scripts/conditional-reboot.sh`: Core logic for checking reboot flags (`/run/reboot-required` / `needs-restarting -r`), user sessions, process locks, and scheduling reboots.
 - `scripts/pending-updates-digest.sh`: Weekly Friday digest notifying of outstanding pending package updates.
 - `scripts/apply-all-updates.sh`: Non-interactive full package upgrade runner with real-time telemetry.
-- `scripts/remote-update-listener.sh`: Background listener daemon for two-way NTFY action button triggers.
+- `scripts/remote-update-listener.sh`: Backward-compatible wrapper delegating to `updates-notify.pyz listen`.
+- `scripts/generate-topic.sh`: Backward-compatible wrapper delegating to `updates-notify.pyz topic`.
 - `scripts/apt-post-install-telemetry.sh`: Post-install execution hook for APT-based hosts.
 - `scripts/post-boot-notify.sh`: Startup service confirming boot success, running kernel, and uptime.
-- `scripts/generate-topic.sh`: Utility to generate unique, random NTFY topic names.
-- `scripts/systemd-failure-notify.sh`: Systemd unit failure notification dispatcher.
+- `scripts/systemd-failure-notify.sh`: Systemd unit failure notification dispatcher with 600s cooldown and journal log capture.
 - `units/`: Timer and service definitions for systemd reboot orchestration, update checking, digests, and remote listeners.
 - `apt/apt.conf.d/99unattended-upgrades-local`: Debian/Ubuntu package manager local overrides.
 - `dnf/99-dnf-automatic-local.conf`: RHEL/CentOS package manager local overrides.
@@ -119,30 +127,36 @@ On shared topics spanning multiple machines:
 
 The pipeline guarantees that conditional reboots and package upgrades never collide:
 
-1. **Process-Level Locks**:
-   - `conditional-reboot.sh` inspects the system process table for active package managers (`apt`, `apt-get`, `dpkg`, `unattended-upgrade`, `dnf`, `yum`, `rpm`, `check-updates`, `apply-all-updates`).
+1. **Non-Blocking Concurrency Locks (`flock`)**:
+   - `apply-all-updates.sh` acquires a dedicated kernel file lock (`exec 9>/run/apply-all-updates.lock; flock -n 9 || exit 0`) immediately on startup.
+   - `conditional-reboot.sh` acquires its own lock (`exec 9>/run/conditional-reboot.lock; flock -n 9 || exit 0`).
+   - If a duplicate run is triggered while an instance is active, subsequent invocations exit cleanly without race conditions.
+
+2. **Process-Level Inspection**:
+   - `conditional-reboot.sh` inspects the system process table for active package managers (`apt`, `apt-get`, `dpkg`, `unattended-upgrade`, `dnf`, `yum`, `rpm`, `check-updates`, `apply-all-updates`) using exact name matching (`pgrep -x`) so process arguments (e.g. text editing config files) never trigger false blocks.
    - If any upgrade or check is active, `conditional-reboot.sh` logs `Blocked process is active. Deferring reboot.` and defers without scheduling a restart.
 
-2. **Filesystem Lock Inspection**:
+3. **Filesystem Lock Inspection**:
    - `conditional-reboot.sh` checks package manager lock files (such as `/var/lib/dpkg/lock-frontend` on Debian/Ubuntu, `/run/lock/libdnf5` on RHEL 10, `/var/lib/dnf/rpmdb_lock.pid` and `/var/cache/dnf/*_lock.pid` on RHEL 9) using `fuser`. If a lock is held by an active process, reboot is deferred.
 
-3. **Pre-Reboot Grace Delay**:
+4. **Pre-Reboot Grace Delay**:
    - When all safety checks pass, `conditional-reboot.sh` dispatches a high-priority `🔄 Reboot Scheduled` notification and schedules `shutdown -r +5` (5-minute countdown).
    - This grace period gives operators time to cancel an automated reboot (`sudo shutdown -c`) if needed.
 
-4. **Failure Flag Quarantine**:
+5. **Failure Flag Quarantine & Non-Package Isolation**:
    - If package installation encounters an error, the pipeline sets `/run/package-update.failed`.
    - `conditional-reboot.sh` refuses to restart the machine until the failure flag is resolved by a subsequent successful run.
+   - The generic unit crash notifier (`systemd-failure-notify.sh`) does **not** touch `/run/package-update.failed` when reporting failures of unrelated system services, avoiding false package quarantine blocks. It enforces a 600-second per-unit cooldown (`/run/updates-notify/fail-cooldown-<sanitized_unit>`) and appends the last 10 lines of `journalctl -u <unit>` directly to the alert.
 
-5. **Multi-Condition Audit & Persistent Logging**:
+6. **Multi-Condition Audit & Persistent Logging**:
    - Instead of exiting on the first failing check, `conditional-reboot.sh` executes a full multi-condition inspection across all safety dimensions:
      - **Hard Blocks**: `package_failure` flag, active package manager locks (`dpkg`, `libdnf5`, `rpmdb`), blocked background processes (`borg`, `rsync`).
      - **Soft Blocks**: `outside_window`, active interactive user sessions (`user_sessions` with UID, terminal PTY, and origin IP).
    - Records the complete audit snapshot to `/var/log/reboot-blocks.log`, syslog, and the NTFY notification body.
    - For design analysis on future session whitelisting and bypass mechanics, see [Problems for Future Me](future-problems.md).
 
-6. **In-Window Silent Retries (15-Minute Evaluations)**:
-   - `conditional-reboot.timer` evaluates every 15 minutes across the 02:00–05:00 maintenance window.
+7. **In-Window Silent Retries (15-Minute Evaluations)**:
+   - `conditional-reboot.timer` evaluates every 15 minutes across the 02:00–05:00 maintenance window using `OnCalendar=*-*-* 02,03,04:00,15,30,45:00` so evaluations do not spill past 05:00.
    - When a block is encountered inside the window, it sends **exactly one** detailed alert at the start of the blockage (`reboot_deferred_reported`) and continues retrying silently every 15 minutes.
    - If a transient condition clears (e.g. backup job completes, idle SSH terminal disconnects), the next 15-minute retry detects a clean state and initiates the reboot automatically.
 
@@ -158,8 +172,10 @@ The pipeline supports remote action buttons via NTFY (e.g. `[🚀 Apply All Upda
   When the action button triggers `apply-all-updates.sh`, the script evaluates package status live against current repositories.
 - **Reboot Independence**:
   If a reboot occurs between receiving the notification and pressing the button, the system state remains clean (since `/run` flags reside on `tmpfs`). Tapping the button post-reboot simply queries the package manager; if updates were already applied, it safely reports that 0 packages need upgrading.
-- **Publisher Verification (ACL)**:
-  `remote-update-listener.sh` connects to the structured `/json` stream instead of `/raw`. This filters out keepalive/handshake traffic and enables strict sender authentication via `NTFY_VALID_USER`. If configured, any command not published by the authorized account is rejected with a security log warning.
+- **Fail-Closed Publisher Verification (ACL)**:
+  `listener.py` connects to the structured `/json` stream instead of `/raw`. If `NTFY_VALID_USER` is configured, messages lacking `"username"` (anonymous events) or with mismatched usernames are rejected fail-closed with a security log warning.
+- **Non-Blocking Asynchronous Worker**:
+  Verified update commands invoke `/usr/local/bin/apply-all-updates.sh` in a non-blocking background thread with a mutex lock, ensuring long-running package downloads and installations never block the active HTTP event stream.
 
 ---
 
@@ -169,11 +185,14 @@ The pipeline supports remote action buttons via NTFY (e.g. `[🚀 Apply All Upda
 
 To enable zero-touch bootstrapping across heterogeneous fleets, `deploy.sh` automates the dependency and repository resolution process:
 
-- **RHEL Ecosystem (RHEL 8+, CentOS Stream, Rocky Linux, AlmaLinux)**:
-  - **Dynamic Version Detection**: Extracts the active major version at runtime from `/etc/os-release` (`VERSION_ID`), with `rpm -E %rhel` fallback, cleanly validating an integer (`8`, `9`, `10`, etc.) across bare-metal and virtual Enterprise Linux hosts.
-  - **CodeReady Linux Builder (CRB) / PowerTools**: Automatically activates the CRB (RHEL 9+) or PowerTools (RHEL 8 clones) repository, which is required to satisfy upstream package dependencies for EPEL tools:
+- **Preflight Python 3.9+ Verification**:
+  - Validates `python3 >= 3.9` runtime availability.
+  - Checks required modules, attempting installation via OS package managers first (`apt-get` / `dnf`), with automatic fallback to `pip3 install --user --break-system-packages` if an OS package is unavailable.
+- **RHEL Ecosystem (RHEL 9+, CentOS Stream, Rocky Linux, AlmaLinux)**:
+  - **Dynamic Version Detection**: Extracts the active major version at runtime from `/etc/os-release` (`VERSION_ID`), with `rpm -E %rhel` fallback, cleanly validating an integer (`9`, `10`, etc.) across bare-metal and virtual Enterprise Linux hosts (RHEL 8 is unsupported).
+  - **CodeReady Linux Builder (CRB)**: Automatically activates the CRB repository, which is required to satisfy upstream package dependencies for EPEL tools:
     - On registered RHEL nodes: `subscription-manager repos --enable codeready-builder-for-rhel-${rhel_ver}-$(arch)-rpms`
-    - On RHEL clones / standard DNF systems: `crb enable` or `dnf config-manager --set-enabled powertools` / `crb`
+    - On RHEL clones / standard DNF systems: `crb enable` or `dnf config-manager --set-enabled crb`
   - **EPEL Provisioning**: Automatically installs the Extra Packages for Enterprise Linux (EPEL) configuration package if not already registered, ensuring `etckeeper` is installable.
   - **Core Tools**: Resolves and installs missing core requirements (`dnf-utils` or `dnf-plugins-core`, `dnf-automatic`, `etckeeper`, `git`, `openssl`, `curl`, `faketime`).
 - **Debian / Ubuntu Ecosystem (Ubuntu 22.04+, Debian 12+)**:

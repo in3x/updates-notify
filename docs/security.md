@@ -77,51 +77,48 @@ apply_updates:<target_hostname>:<unix_timestamp>:<random_seed>:<stretched_hmac_s
 - **`<target_hostname>`**: The specific node targeted by the action button (e.g. `lake`).
 - **`<unix_timestamp>`**: Time of creation, enforcing the 24-hour TTL expiration window.
 - **`<random_seed>`**: 16 cryptographically random hexadecimal characters from `/dev/urandom`. Prevents hash predictability and rainbow-table attacks.
-- **`<stretched_hmac_sha256>`**: 64-character hex signature computed through 16 sequential HMAC rounds.
+- **`<hmac_sha256>`**: 64-character hex signature computed via single-pass HMAC-SHA256 strictly in memory.
 
-### Cryptographic Multi-Round Algorithm
-The shared library function `compute_payload_hmac()` implements iterative round stretching:
-```bash
-compute_payload_hmac() {
-    local secret="$1" hostname="$2" timestamp="$3" seed="$4" rounds="${5:-16}"
-
-    local data="${hostname}:${timestamp}:${seed}"
-    local digest
-    digest="$(echo -n "${data}" | openssl dgst -sha256 -hmac "${secret}" | awk '{print $2}')"
-
-    # Multi-round stretching (prevents fast offline brute-force attacks)
-    for (( r=2; r<=rounds; r++ )); do
-        digest="$(echo -n "${digest}:${seed}:${r}" | openssl dgst -sha256 -hmac "${secret}" | awk '{print $2}')"
-    done
-
-    echo "${digest}"
-}
+### Cryptographic In-Memory Algorithm
+The Python control plane (`updates_notify/crypto.py`) implements constant-time HMAC-SHA256 signing and verification:
+```python
+def compute_hmac(secret: str, host: str, timestamp: Union[int, str], seed: Optional[str] = None) -> str:
+    """Compute single-pass HMAC-SHA256 digest strictly in memory."""
+    if seed is not None:
+        data = f"{host}:{timestamp}:{seed}".encode("utf-8")
+    else:
+        data = f"{host}:{timestamp}".encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
 ```
+Secrets are never written to disk, exposed via command-line arguments, or piped across subshell boundaries. Verification uses `hmac.compare_digest()` to eliminate timing attack vectors.
 
 ### Verification Pipeline
-When `remote-update-listener.sh` receives a message from the stream, it executes the following verification stages:
+When `listener.py` receives a message from the structured `/json` event stream, it executes the following verification stages:
 
 ```mermaid
 graph TD
-    A[Incoming NTFY Payload] --> B{Matches Target Hostname?}
-    B -->|No| C[Ignore cleanly: Destined for another node]
-    B -->|Yes| D{FLEET_SECRET Configured?}
-    D -->|No| E{Publisher ACL Valid?}
-    D -->|Yes| F{Recompute & Verify 16-Round HMAC}
-    F -->|Invalid Signature| G[SECURITY VIOLATION: Drop & log alert]
-    F -->|Valid Signature| H{Check Payload Age: TTL < 24h}
-    H -->|Expired| I[SECURITY VIOLATION: Command expired]
-    H -->|Valid| J{Check Random Seed in /run/updates-notify/consumed_nonces}
-    J -->|Already Consumed| K[SECURITY VIOLATION: Drop replayed command]
-    J -->|Fresh Seed| L[Record Seed in /run]
-    E -->|Valid| M[Execute /usr/local/bin/apply-all-updates.sh]
-    L --> M
+    A[Incoming NTFY JSON Event] --> B{Fail-Closed Publisher ACL Valid?}
+    B -->|No / Anonymous| C[SECURITY VIOLATION: Drop & log alert]
+    B -->|Yes| D{Matches Target Hostname?}
+    D -->|No| E[Ignore cleanly: Destined for another node]
+    D -->|Yes| F{FLEET_SECRET Configured & Payload Signed?}
+    F -->|No / Unsigned| G[SECURITY VIOLATION: Reject unsigned payload]
+    F -->|Yes| H{Constant-Time HMAC Valid? Active or 24h Prev}
+    H -->|Invalid Signature| I[SECURITY VIOLATION: Drop & log alert]
+    H -->|Valid Signature| J{Check Payload Age: -300s <= TTL <= 86400s}
+    J -->|Expired or Future| K[SECURITY VIOLATION: Command expired or future clock skew]
+    J -->|Valid| L{Check Nonce in /var/lib/updates-notify/consumed_nonces.json}
+    L -->|Already Consumed| M[SECURITY VIOLATION: Drop replayed command]
+    L -->|Fresh Nonce| N[Record Nonce & Prune Stale Entries >86400s]
+    N --> O[Execute /usr/local/bin/apply-all-updates.sh asynchronously]
 ```
 
-1. **Host-Target Verification**: The payload must explicitly match `${MY_HOSTNAME}`. Messages intended for other hosts are silently ignored.
-2. **Signature Authenticity**: The listener recomputes the 16-round HMAC-SHA256 hash using the local `FLEET_SECRET`. If the hash does not match identically, the command is dropped and logged as a security alert.
-3. **Time-To-Live (TTL) Enforcement**: The timestamp embedded in the payload is compared against the current host time. If the payload is older than 24 hours (`86400s`) or skewed more than 5 minutes into the future, it is dropped as expired.
-4. **Anti-Replay / Seed Tracking**: Valid payloads are recorded by their unique `<seed>:<signature>` in `/run/updates-notify/consumed_nonces`. Any repeated reception of an identical seed is blocked.
+1. **Fail-Closed Publisher ACL**: If `NTFY_VALID_USER` is configured, messages without a `"username"` attribute (anonymous events) or with mismatched usernames are dropped immediately before any payload evaluation.
+2. **Host-Target Verification**: The payload must explicitly match `${MY_HOSTNAME}` (or short hostname). Messages intended for other hosts are cleanly ignored.
+3. **Unconditional Authentication Requirement**: Unsigned payloads (`apply_all_updates` or `apply_updates:<host>`) and configurations lacking `FLEET_SECRET` are unconditionally rejected.
+4. **Constant-Time Signature Authenticity**: The listener verifies the HMAC-SHA256 hash against `FLEET_SECRET` (or `FLEET_SECRET_PREVIOUS` within the 24-hour rotation grace window) using `hmac.compare_digest()`.
+5. **Time-To-Live (TTL) Enforcement**: The embedded Unix timestamp is compared against current host time. If the payload is older than 24 hours (`86400s`) or skewed more than 5 minutes into the future (`<-300s`), it is rejected.
+6. **Persistent Anti-Replay Store**: Valid payloads are recorded by `<seed>:<signature>` in `/var/lib/updates-notify/consumed_nonces.json` (`chmod 0600 root:root`). Nonces persist across daemon restarts and host reboots, while stale nonces older than 86,400 seconds are automatically pruned on each write.
 
 ---
 
@@ -142,15 +139,15 @@ Even if an unauthorized third party monitors the public topic and intercepts thi
 
 1. **One-Way Cryptographic Irreversibility**:
    HMAC-SHA256 is a one-way hash function. It is mathematically impossible to deduce or reverse-engineer `FLEET_SECRET` from the signature string.
-2. **Single-Use Nonce / Anti-Replay Defense**:
-   When the target node (`pond`) accepts the payload, it writes the random seed (`bed7ec8f5aacb84e`) into `/run/updates-notify/consumed_nonces`. If an eavesdropper copies the exact string and posts it again, the node drops it immediately:
+2. **Single-Use Nonce / Persistent Anti-Replay Defense**:
+   When the target node (`pond`) accepts the payload, it atomically records the nonce key (`bed7ec8f5aacb84e:<sig>`) into `/var/lib/updates-notify/consumed_nonces.json` (chmod `0600 root:root`). If an eavesdropper copies the exact string and posts it again, the node drops it immediately, even across simulated reboots or service restarts:
    ```text
-   WARNING: Blocked replayed update command (seed bed7ec8f5aacb84e already consumed).
+   SECURITY VIOLATION: Replay detected: nonce 'bed7ec8f5aacb84e:<sig>' already consumed.
    ```
 3. **Strict 24-Hour Expiration (TTL)**:
    The embedded Unix timestamp (`1792584058`) enforces a 24-hour expiration window. Any payload older than 24 hours is rejected automatically.
 4. **Tamper-Proof Host Targeting**:
-   An attacker cannot change the target host (e.g. changing `pond` to `lake`) or update the timestamp to bypass the TTL. Altering a single byte invalidates the 16-round HMAC signature. Without `FLEET_SECRET`, generating a valid replacement signature is impossible.
+   An attacker cannot change the target host (e.g. changing `pond` to `lake`) or update the timestamp to bypass the TTL. Altering a single byte invalidates the HMAC signature. Without `FLEET_SECRET`, generating a valid replacement signature is impossible.
 5. **No Arbitrary Remote Code Execution**:
    The listener never evaluates or executes the message content. It strictly validates the payload structure and only invokes `/usr/local/bin/apply-all-updates.sh`.
 
@@ -252,12 +249,13 @@ For scheduled rotations without disrupting active mobile notifications:
 ### B. Emergency Rotation (`--rotate-emergency`)
 For immediate containment of a compromised credential or token:
 ```bash
-./scripts/generate-topic.sh --rotate-emergency homelab
+updates-notify topic --rotate-emergency homelab
+# Or via wrapper: ./scripts/generate-topic.sh --rotate-emergency homelab
 ```
 
-- **Zero Grace Window**: Immediately clears `FLEET_SECRET_PREVIOUS` and generates a fresh `FLEET_SECRET`.
-- **Replay Cache Flush**: Clears `/run/updates-notify/consumed_nonces`.
-- **Immediate Lockout**: Prompts to immediately restart `remote-update-listener.service`. Any subsequent attempt to trigger an update using the old secret fails instantly with a `SECURITY ALERT`.
+- **Zero Grace Window**: Immediately purges `FLEET_SECRET_PREVIOUS` and generates a fresh `FLEET_SECRET`.
+- **Replay Cache Flush**: Clears `/var/lib/updates-notify/consumed_nonces.json`.
+- **Immediate Lockout**: Prompts to immediately restart `remote-update-listener.service`. Any subsequent attempt to trigger an update using the old secret fails instantly with a `SECURITY VIOLATION`.
 
 ---
 
