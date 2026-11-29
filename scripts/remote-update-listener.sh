@@ -7,7 +7,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ -x "/usr/local/libexec/updates-notify.pyz" ]]; then
+if [[ -x "/opt/updates-notify/libexec/updates-notify.pyz" ]]; then
+    exec /opt/updates-notify/libexec/updates-notify.pyz listen "$@"
+elif [[ -f "/opt/updates-notify/libexec/updates-notify.pyz" ]]; then
+    exec python3 /opt/updates-notify/libexec/updates-notify.pyz listen "$@"
+elif [[ -x "/usr/local/libexec/updates-notify.pyz" ]]; then
     exec /usr/local/libexec/updates-notify.pyz listen "$@"
 elif [[ -f "/usr/local/libexec/updates-notify.pyz" ]]; then
     exec python3 /usr/local/libexec/updates-notify.pyz listen "$@"

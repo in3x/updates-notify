@@ -626,23 +626,55 @@ merge_config_settings() {
     rm -f "${tmp_file}"
 }
 
-# 4. Install Executable Scripts & Python Control Plane
-echo "-> Building and installing standalone zipapp in /usr/local/libexec/"
+# 4. Install Executable Scripts & Python Control Plane into /opt/updates-notify
+echo "-> Building and installing standalone zipapp in /opt/updates-notify/libexec/"
 "${REPO_DIR}/scripts/build-zipapp.sh" "${REPO_DIR}/dist/updates-notify.pyz"
-install -d -m 0755 /usr/local/libexec
-install_file_safely "${REPO_DIR}/dist/updates-notify.pyz" "/usr/local/libexec/updates-notify.pyz" 0755
+install -d -m 0755 /opt/updates-notify/libexec
+install_file_safely "${REPO_DIR}/dist/updates-notify.pyz" "/opt/updates-notify/libexec/updates-notify.pyz" 0755
 
-echo "-> Checking and installing scripts in /usr/local/bin/"
-install_file_safely "${REPO_DIR}/scripts/common-telemetry.sh" "/usr/local/bin/common-telemetry.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/apt-post-install-telemetry.sh" "/usr/local/bin/apt-post-install-telemetry.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/conditional-reboot.sh" "/usr/local/bin/conditional-reboot.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/check-updates.sh" "/usr/local/bin/check-updates.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/post-boot-notify.sh" "/usr/local/bin/post-boot-notify.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/systemd-failure-notify.sh" "/usr/local/bin/systemd-failure-notify.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/pending-updates-digest.sh" "/usr/local/bin/pending-updates-digest.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/apply-all-updates.sh" "/usr/local/bin/apply-all-updates.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/remote-update-listener.sh" "/usr/local/bin/remote-update-listener.sh" 0755
-install_file_safely "${REPO_DIR}/scripts/generate-topic.sh" "/usr/local/bin/generate-topic.sh" 0755
+echo "-> Checking and installing scripts in /opt/updates-notify/bin/"
+install -d -m 0755 /opt/updates-notify/bin
+install_file_safely "${REPO_DIR}/scripts/common-telemetry.sh" "/opt/updates-notify/bin/common-telemetry.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/apt-post-install-telemetry.sh" "/opt/updates-notify/bin/apt-post-install-telemetry.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/conditional-reboot.sh" "/opt/updates-notify/bin/conditional-reboot.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/check-updates.sh" "/opt/updates-notify/bin/check-updates.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/post-boot-notify.sh" "/opt/updates-notify/bin/post-boot-notify.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/systemd-failure-notify.sh" "/opt/updates-notify/bin/systemd-failure-notify.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/pending-updates-digest.sh" "/opt/updates-notify/bin/pending-updates-digest.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/apply-all-updates.sh" "/opt/updates-notify/bin/apply-all-updates.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/remote-update-listener.sh" "/opt/updates-notify/bin/remote-update-listener.sh" 0755
+install_file_safely "${REPO_DIR}/scripts/generate-topic.sh" "/opt/updates-notify/bin/generate-topic.sh" 0755
+
+echo "-> Creating symlinks in /usr/local/bin/"
+install -d -m 0755 /usr/local/bin
+local -a bin_scripts=(
+    "common-telemetry.sh"
+    "apt-post-install-telemetry.sh"
+    "conditional-reboot.sh"
+    "check-updates.sh"
+    "post-boot-notify.sh"
+    "systemd-failure-notify.sh"
+    "pending-updates-digest.sh"
+    "apply-all-updates.sh"
+    "remote-update-listener.sh"
+    "generate-topic.sh"
+)
+for script_name in "${bin_scripts[@]}"; do
+    ln -sf "/opt/updates-notify/bin/${script_name}" "/usr/local/bin/${script_name}"
+done
+ln -sf "/opt/updates-notify/libexec/updates-notify.pyz" "/usr/local/bin/updates-notify"
+
+# Maintain backward compatibility link for libexec
+install -d -m 0755 /usr/local/libexec
+ln -sf "/opt/updates-notify/libexec/updates-notify.pyz" "/usr/local/libexec/updates-notify.pyz"
+
+# SELinux security context restoration if enabled (RHEL/CentOS)
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then
+    if command -v restorecon >/dev/null 2>&1; then
+        echo "-> Restoring SELinux contexts on /opt/updates-notify..."
+        restorecon -Rv /opt/updates-notify >/dev/null 2>&1 || true
+    fi
+fi
 
 # 5. Create Configuration Directory & Merge Configuration
 echo "-> Checking configuration in /etc/conditional-reboot.conf.d/"

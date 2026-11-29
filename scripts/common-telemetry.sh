@@ -9,7 +9,11 @@ CONF_FILE="/etc/conditional-reboot.conf.d/99-local.conf"
 HOSTNAME="$(hostname -s 2>/dev/null || echo "${HOSTNAME:-host}")"
 
 _dispatch_pyz() {
-    if [[ -x "/usr/local/libexec/updates-notify.pyz" ]]; then
+    if [[ -x "/opt/updates-notify/libexec/updates-notify.pyz" ]]; then
+        /opt/updates-notify/libexec/updates-notify.pyz "$@"
+    elif [[ -f "/opt/updates-notify/libexec/updates-notify.pyz" ]]; then
+        python3 /opt/updates-notify/libexec/updates-notify.pyz "$@"
+    elif [[ -x "/usr/local/libexec/updates-notify.pyz" ]]; then
         /usr/local/libexec/updates-notify.pyz "$@"
     elif [[ -f "/usr/local/libexec/updates-notify.pyz" ]]; then
         python3 /usr/local/libexec/updates-notify.pyz "$@"
