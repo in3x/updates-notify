@@ -9,6 +9,9 @@
 # ==============================================================================
 set -euo pipefail
 
+exec 9>/run/apply-all-updates.lock
+flock -n 9 || exit 0
+
 # 1. Early bootstrap trap
 trap 'echo "Fatal: Early execution error on line $LINENO" >&2; touch /run/package-update.failed; exit 1' ERR
 

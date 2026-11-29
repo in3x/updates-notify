@@ -1,5 +1,6 @@
 [Unit]
 Description=NTFY Alert Notification for Systemd Unit %i
+OnFailure=
 
 [Service]
 Type=oneshot

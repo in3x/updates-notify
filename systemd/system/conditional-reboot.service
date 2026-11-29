@@ -1,7 +1,8 @@
 [Unit]
-Description=Conditional System Reboot Check
+Description=Conditional Reboot Orchestration Pipeline
 After=network-online.target
 Wants=network-online.target
+OnFailure=failure-notification@%n.service
 
 [Service]
 Type=oneshot

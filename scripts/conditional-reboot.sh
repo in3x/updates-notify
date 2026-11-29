@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+exec 9>/run/conditional-reboot.lock
+flock -n 9 || exit 0
+
 # 1. REGISTER BOOTSTRAP TRAP BEFORE ANY SOURCING OR PATH EXPANSION
 trap 'echo "Fatal: Early execution error on line $LINENO before common library loaded" >&2; exit 1' ERR
 
@@ -134,8 +137,8 @@ done
 
 # Check C: Blocked Background Processes
 for proc in "${BLOCKED_PROCESSES[@]}"; do
-    if pgrep -f "${proc}" >/dev/null 2>&1; then
-        pids=$(pgrep -f "${proc}" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
+    if pgrep -x "${proc}" >/dev/null 2>&1; then
+        pids=$(pgrep -x "${proc}" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//')
         hard_blocks+=("Blocked process '${proc}' is active (PIDs: ${pids})")
         audit_log_entries+=("[Hard] blocked_process: ${proc} (PIDs: ${pids})")
     fi
