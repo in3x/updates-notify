@@ -1,7 +1,7 @@
 """Automated Security & Regression Test Suite for updates-notify."""
 
-import json
-import os
+from __future__ import annotations
+
 import shutil
 import socket
 import stat

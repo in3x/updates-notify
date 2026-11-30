@@ -1,16 +1,15 @@
 """Topic and secret lifecycle manager (replaces generate-topic.sh)."""
 
+from __future__ import annotations
+
 import datetime
 import os
 import re
 import secrets
 import shutil
-import stat
-import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Optional
 
 from updates_notify.crypto import NonceStore
 
@@ -64,7 +63,7 @@ def atomic_write(target_path: Path, content: str) -> None:
             os.chmod(target_path, 0o600)
         except OSError:
             pass
-    except Exception:
+    except (OSError, UnicodeEncodeError):
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
         raise
@@ -87,7 +86,7 @@ def remove_config_variable(content: str, key: str) -> str:
     return pattern.sub("", content)
 
 
-def extract_config_variable(content: str, key: str) -> Optional[str]:
+def extract_config_variable(content: str, key: str) -> str | None:
     """Extract string value of KEY=... if present."""
     match = re.search(rf"^[ \t]*{re.escape(key)}=[\"']?(.*?)[\"']?[ \t]*$", content, re.MULTILINE)
     return match.group(1) if match else None
@@ -146,8 +145,8 @@ BLOCKED_PROCESSES=("apt" "apt-get" "dpkg" "unattended-upgrade" "dnf" "yum" "rpm"
 def generate_or_update_topic(
     group: str,
     user: str,
-    output_path: Optional[Union[str, Path]] = None,
-    repo_dir: Optional[Path] = None,
+    output_path: str | Path | None = None,
+    repo_dir: Path | None = None,
 ) -> Path:
     """Generate or update site configuration strictly preserving existing secrets and topics."""
     validate_group_name(group)
@@ -219,10 +218,10 @@ def generate_or_update_topic(
 
 def rotate_secret(
     group: str,
-    config_file: Optional[Union[str, Path]] = None,
+    config_file: str | Path | None = None,
     emergency: bool = False,
-    repo_dir: Optional[Path] = None,
-    nonce_store: Optional[NonceStore] = None,
+    repo_dir: Path | None = None,
+    nonce_store: NonceStore | None = None,
 ) -> Path:
     """Rotate fleet secret (routine 24h grace or immediate emergency revocation)."""
     validate_group_name(group)

@@ -1,5 +1,7 @@
 """Cryptographic verification, single-pass HMAC-SHA256, and persistent replay protection."""
 
+from __future__ import annotations
+
 import hashlib
 import hmac
 import json
@@ -9,7 +11,7 @@ import socket
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any
 
 DEFAULT_NONCE_FILE = Path("/var/lib/updates-notify/consumed_nonces.json")
 MAX_TTL_SECONDS = 86400
@@ -19,8 +21,8 @@ FUTURE_DRIFT_TOLERANCE_SECONDS = 300
 def compute_hmac(
     secret: str,
     host: str,
-    timestamp: Union[int, str],
-    seed: Optional[str] = None,
+    timestamp: int | str,
+    seed: str | None = None,
 ) -> str:
     """Compute single-pass HMAC-SHA256 digest strictly in memory."""
     if seed is not None:
@@ -33,7 +35,7 @@ def compute_hmac(
 def compute_legacy_multi_round_hmac(
     secret: str,
     host: str,
-    timestamp: Union[int, str],
+    timestamp: int | str,
     seed: str,
     rounds: int = 16,
 ) -> str:
@@ -49,8 +51,8 @@ def compute_legacy_multi_round_hmac(
 def create_signed_payload(
     secret: str,
     host: str,
-    timestamp: Optional[int] = None,
-    seed: Optional[str] = None,
+    timestamp: int | None = None,
+    seed: str | None = None,
 ) -> str:
     """Generate a single-pass HMAC-SHA256 authenticated command payload."""
     if timestamp is None:
@@ -64,7 +66,7 @@ def create_signed_payload(
 class NonceStore:
     """Persistent replay protection store backed by an atomic 0600 JSON file."""
 
-    def __init__(self, path: Optional[Union[str, Path]] = None) -> None:
+    def __init__(self, path: str | Path | None = None) -> None:
         if path is not None:
             self.path = Path(path)
         else:
@@ -79,7 +81,7 @@ class NonceStore:
                 data = json.load(f)
                 if isinstance(data, dict):
                     return {str(k): int(v) for k, v in data.items()}
-        except Exception:
+        except (OSError, json.JSONDecodeError, ValueError):
             pass
         return {}
 
@@ -92,7 +94,7 @@ class NonceStore:
         nonce_key: str,
         timestamp: int,
         max_age: int = MAX_TTL_SECONDS,
-        current_time: Optional[int] = None,
+        current_time: int | None = None,
     ) -> bool:
         """Check if nonce has been consumed; if not, persist it and prune stale entries.
 
@@ -131,7 +133,7 @@ class NonceStore:
                 os.chmod(self.path, 0o600)
             except OSError:
                 pass
-        except Exception:
+        except (OSError, json.JSONDecodeError):
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
             raise
@@ -144,9 +146,9 @@ class NonceStore:
 def verify_payload(
     payload: str,
     config: dict[str, Any],
-    my_hostname: Optional[str] = None,
-    nonce_store: Optional[NonceStore] = None,
-    current_time: Optional[int] = None,
+    my_hostname: str | None = None,
+    nonce_store: NonceStore | None = None,
+    current_time: int | None = None,
 ) -> tuple[bool, str]:
     """Verify an incoming NTFY message payload against ACL, HMAC, TTL, and replay nonces.
 

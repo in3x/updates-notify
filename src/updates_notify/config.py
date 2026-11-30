@@ -1,11 +1,13 @@
 """Safe inert configuration loader for updates-notify."""
 
+from __future__ import annotations
+
 import os
 import re
 import shlex
 import stat
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any
 
 DEFAULT_CONF_PATH = Path("/etc/conditional-reboot.conf.d/99-local.conf")
 
@@ -45,7 +47,7 @@ class ConfigSecurityError(Exception):
     """Raised when configuration file permissions or ownership violate security requirements."""
 
 
-def parse_inert_line(line: str) -> Optional[tuple]:
+def parse_inert_line(line: str) -> tuple | None:
     """Parse a single line as inert KEY=VALUE or KEY=( "a" "b" ) without shell execution."""
     stripped = line.strip()
     if not stripped or stripped.startswith("#"):
@@ -94,8 +96,8 @@ def parse_inert_line(line: str) -> Optional[tuple]:
 
 
 def load_config(
-    conf_path: Optional[Union[str, Path]] = None,
-    enforce_perms: Optional[bool] = None,
+    conf_path: str | Path | None = None,
+    enforce_perms: bool | None = None,
 ) -> dict[str, Any]:
     """Load and parse configuration without shell execution.
 

@@ -1,8 +1,10 @@
 """NTFY and Healthchecks.io telemetry dispatcher using urllib.request."""
 
+from __future__ import annotations
+
 import socket
 import syslog
-from typing import Any, Optional
+from typing import Any
 import urllib.error
 import urllib.request
 
@@ -17,14 +19,14 @@ def log_syslog(tag: str, msg: str) -> None:
     try:
         syslog.openlog(tag, syslog.LOG_PID, syslog.LOG_USER)
         syslog.syslog(syslog.LOG_INFO, msg)
-    except Exception:
+    except (OSError, syslog.error):
         pass
 
 
 def get_host_identifier() -> str:
     try:
         return socket.gethostname().split(".")[0]
-    except Exception:
+    except (OSError, socket.error):
         return "host"
 
 
@@ -33,8 +35,8 @@ def send_ntfy(
     title: str = "System Alert",
     message: str = "No message body provided.",
     priority: str = "default",
-    actions: Optional[str] = None,
-    config: Optional[dict[str, Any]] = None,
+    actions: str | None = None,
+    config: dict[str, Any] | None = None,
 ) -> bool:
     """Send push notification via NTFY with in-memory Bearer token."""
     if config is None:
@@ -92,14 +94,14 @@ def send_ntfy(
     except urllib.error.URLError as e:
         log_syslog("ntfy-dispatch", f"ERROR: NTFY dispatch to {url} failed: {e}")
         return False
-    except Exception as e:
+    except (OSError, TimeoutError) as e:
         log_syslog("ntfy-dispatch", f"ERROR: Unexpected dispatch exception: {e}")
         return False
 
 
 def ping_hc(
-    status: Optional[str] = None,
-    config: Optional[dict[str, Any]] = None,
+    status: str | None = None,
+    config: dict[str, Any] | None = None,
 ) -> bool:
     """Ping Healthchecks.io monitoring URL with optional status."""
     if config is None:
@@ -127,6 +129,6 @@ def ping_hc(
     except urllib.error.URLError as e:
         log_syslog("hc-dispatch", f"ERROR: Healthchecks ping failed: {e}")
         return False
-    except Exception as e:
+    except (OSError, TimeoutError) as e:
         log_syslog("hc-dispatch", f"ERROR: Healthchecks unexpected exception: {e}")
         return False

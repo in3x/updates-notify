@@ -1,11 +1,13 @@
 """Hardened NTFY JSON event stream listener daemon with ACL and async worker."""
 
+from __future__ import annotations
+
 import json
 import socket
 import subprocess
 import threading
 import time
-from typing import Any, Optional, Union
+from typing import Any
 import urllib.error
 import urllib.request
 
@@ -17,11 +19,11 @@ _upgrade_lock = threading.Lock()
 
 
 def process_event(
-    event_data: Union[str, dict[str, Any]],
+    event_data: str | dict[str, Any],
     config: dict[str, Any],
-    my_hostname: Optional[str] = None,
-    nonce_store: Optional[NonceStore] = None,
-    current_time: Optional[int] = None,
+    my_hostname: str | None = None,
+    nonce_store: NonceStore | None = None,
+    current_time: int | None = None,
 ) -> tuple[bool, str]:
     """Process and authenticate an incoming NTFY JSON stream event.
 
@@ -31,7 +33,7 @@ def process_event(
     if isinstance(event_data, str):
         try:
             payload = json.loads(event_data)
-        except Exception as e:
+        except (json.JSONDecodeError, ValueError, UnicodeDecodeError) as e:
             return False, f"JSON parse error: {e}"
     else:
         payload = event_data
@@ -106,7 +108,7 @@ def trigger_upgrade_runner(
                     "remote-listener",
                     f"Package upgrade runner {script_path} completed successfully.",
                 )
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             log_syslog(
                 "remote-listener",
                 f"ERROR: Failed executing upgrade runner {script_path}: {e}",
@@ -120,8 +122,8 @@ def trigger_upgrade_runner(
 
 
 def run_listener(
-    config_path: Optional[str] = None,
-    enforce_perms: Optional[bool] = None,
+    config_path: str | None = None,
+    enforce_perms: bool | None = None,
 ) -> None:
     """Run persistent NTFY JSON event stream listener daemon."""
     config = load_config(config_path, enforce_perms=enforce_perms)
@@ -186,7 +188,7 @@ def run_listener(
                 "remote-listener",
                 f"Stream disconnected ({e}). Reconnecting in {backoff_delay}s...",
             )
-        except Exception as e:
+        except (OSError, socket.error) as e:
             log_syslog(
                 "remote-listener",
                 f"Unexpected listener exception ({e}). Reconnecting in {backoff_delay}s...",

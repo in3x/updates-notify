@@ -1,10 +1,9 @@
 """Unified CLI entrypoint for updates-notify."""
 
+from __future__ import annotations
+
 import argparse
-import os
 import sys
-from pathlib import Path
-from typing import Optional
 
 from updates_notify import __version__
 from updates_notify.config import get_cmd_topic, load_config
@@ -91,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def handle_action_btn(config_path: Optional[str] = None) -> int:
+def handle_action_btn(config_path: str | None = None) -> int:
     config = load_config(config_path)
     cmd_topic = get_cmd_topic(config)
     if not cmd_topic:
@@ -117,7 +116,7 @@ def handle_action_btn(config_path: Optional[str] = None) -> int:
     return 0
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
