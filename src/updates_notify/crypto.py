@@ -26,9 +26,9 @@ def compute_hmac(
 ) -> str:
     """Compute single-pass HMAC-SHA256 digest strictly in memory."""
     if seed is not None:
-        data = f"{host}:{timestamp}:{seed}".encode("utf-8")
+        data = f"{host}:{timestamp}:{seed}".encode()
     else:
-        data = f"{host}:{timestamp}".encode("utf-8")
+        data = f"{host}:{timestamp}".encode()
     return hmac.new(secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
 
 
@@ -40,10 +40,10 @@ def compute_legacy_multi_round_hmac(
     rounds: int = 16,
 ) -> str:
     """Compute legacy multi-round stretched HMAC for backwards compatibility."""
-    data = f"{host}:{timestamp}:{seed}".encode("utf-8")
+    data = f"{host}:{timestamp}:{seed}".encode()
     digest = hmac.new(secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
     for r in range(2, rounds + 1):
-        step_data = f"{digest}:{seed}:{r}".encode("utf-8")
+        step_data = f"{digest}:{seed}:{r}".encode()
         digest = hmac.new(secret.encode("utf-8"), step_data, hashlib.sha256).hexdigest()
     return digest
 
@@ -231,17 +231,16 @@ def verify_payload(
             sig_valid = True
 
     # Check previous secret within 24h grace window
-    if not sig_valid and prev_secret:
-        if (now - created_date) <= MAX_TTL_SECONDS:
-            expected_prev_sig = compute_hmac(prev_secret, target_host, cmd_ts, seed)
-            if hmac.compare_digest(cmd_sig.lower(), expected_prev_sig.lower()):
+    if not sig_valid and prev_secret and (now - created_date) <= MAX_TTL_SECONDS:
+        expected_prev_sig = compute_hmac(prev_secret, target_host, cmd_ts, seed)
+        if hmac.compare_digest(cmd_sig.lower(), expected_prev_sig.lower()):
+            sig_valid = True
+        elif seed is not None:
+            legacy_prev_sig = compute_legacy_multi_round_hmac(
+                prev_secret, target_host, cmd_ts, seed
+            )
+            if hmac.compare_digest(cmd_sig.lower(), legacy_prev_sig.lower()):
                 sig_valid = True
-            elif seed is not None:
-                legacy_prev_sig = compute_legacy_multi_round_hmac(
-                    prev_secret, target_host, cmd_ts, seed
-                )
-                if hmac.compare_digest(cmd_sig.lower(), legacy_prev_sig.lower()):
-                    sig_valid = True
 
     if not sig_valid:
         return False, "Invalid HMAC signature"

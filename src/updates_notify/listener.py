@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import socket
 import subprocess
 import threading
 import time
-from typing import Any
 import urllib.error
 import urllib.request
+from typing import Any
 
 from updates_notify.config import get_cmd_topic, load_config
 from updates_notify.crypto import NonceStore, verify_payload
@@ -183,12 +182,12 @@ def run_listener(
                         if "SECURITY VIOLATION" in reason:
                             log_syslog("remote-listener", reason)
 
-        except (urllib.error.URLError, socket.timeout, ConnectionResetError) as e:
+        except (TimeoutError, urllib.error.URLError, ConnectionResetError) as e:
             log_syslog(
                 "remote-listener",
                 f"Stream disconnected ({e}). Reconnecting in {backoff_delay}s...",
             )
-        except (OSError, socket.error) as e:
+        except OSError as e:
             log_syslog(
                 "remote-listener",
                 f"Unexpected listener exception ({e}). Reconnecting in {backoff_delay}s...",

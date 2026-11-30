@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import socket
 import syslog
-from typing import Any
 import urllib.error
 import urllib.request
+from typing import Any
 
 from updates_notify.config import (
     get_alerts_topic,
@@ -26,7 +26,7 @@ def log_syslog(tag: str, msg: str) -> None:
 def get_host_identifier() -> str:
     try:
         return socket.gethostname().split(".")[0]
-    except (OSError, socket.error):
+    except OSError:
         return "host"
 
 
