@@ -9,7 +9,7 @@ import socket
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Optional, Union
 
 DEFAULT_NONCE_FILE = Path("/var/lib/updates-notify/consumed_nonces.json")
 MAX_TTL_SECONDS = 86400
@@ -71,7 +71,7 @@ class NonceStore:
             env_override = os.environ.get("UPDATES_NOTIFY_NONCE_FILE")
             self.path = Path(env_override) if env_override else DEFAULT_NONCE_FILE
 
-    def load(self) -> Dict[str, int]:
+    def load(self) -> dict[str, int]:
         if not self.path.is_file():
             return {}
         try:
@@ -111,7 +111,7 @@ class NonceStore:
         self.save(pruned)
         return True
 
-    def save(self, nonces: Dict[str, int]) -> None:
+    def save(self, nonces: dict[str, int]) -> None:
         parent = self.path.parent
         try:
             parent.mkdir(parents=True, exist_ok=True)
@@ -143,11 +143,11 @@ class NonceStore:
 
 def verify_payload(
     payload: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     my_hostname: Optional[str] = None,
     nonce_store: Optional[NonceStore] = None,
     current_time: Optional[int] = None,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Verify an incoming NTFY message payload against ACL, HMAC, TTL, and replay nonces.
 
     Returns:

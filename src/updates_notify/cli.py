@@ -4,7 +4,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 from updates_notify import __version__
 from updates_notify.config import get_cmd_topic, load_config
@@ -117,7 +117,7 @@ def handle_action_btn(config_path: Optional[str] = None) -> int:
     return 0
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 

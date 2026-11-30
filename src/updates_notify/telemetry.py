@@ -2,7 +2,7 @@
 
 import socket
 import syslog
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 import urllib.error
 import urllib.request
 
@@ -34,7 +34,7 @@ def send_ntfy(
     message: str = "No message body provided.",
     priority: str = "default",
     actions: Optional[str] = None,
-    config: Optional[Dict[str, Any]] = None,
+    config: Optional[dict[str, Any]] = None,
 ) -> bool:
     """Send push notification via NTFY with in-memory Bearer token."""
     if config is None:
@@ -99,7 +99,7 @@ def send_ntfy(
 
 def ping_hc(
     status: Optional[str] = None,
-    config: Optional[Dict[str, Any]] = None,
+    config: Optional[dict[str, Any]] = None,
 ) -> bool:
     """Ping Healthchecks.io monitoring URL with optional status."""
     if config is None:

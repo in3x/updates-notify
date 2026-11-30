@@ -5,7 +5,7 @@ import socket
 import subprocess
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Optional, Union
 import urllib.error
 import urllib.request
 
@@ -17,12 +17,12 @@ _upgrade_lock = threading.Lock()
 
 
 def process_event(
-    event_data: Union[str, Dict[str, Any]],
-    config: Dict[str, Any],
+    event_data: Union[str, dict[str, Any]],
+    config: dict[str, Any],
     my_hostname: Optional[str] = None,
     nonce_store: Optional[NonceStore] = None,
     current_time: Optional[int] = None,
-) -> Tuple[bool, str]:
+) -> tuple[bool, str]:
     """Process and authenticate an incoming NTFY JSON stream event.
 
     Returns:

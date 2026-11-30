@@ -5,11 +5,11 @@ import re
 import shlex
 import stat
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 DEFAULT_CONF_PATH = Path("/etc/conditional-reboot.conf.d/99-local.conf")
 
-DEFAULT_CONFIG: Dict[str, Any] = {
+DEFAULT_CONFIG: dict[str, Any] = {
     "NTFY_URL": "https://ntfy.sh",
     "NTFY_TOPIC": "",
     "NTFY_ALERTS_TOPIC": "",
@@ -96,7 +96,7 @@ def parse_inert_line(line: str) -> Optional[tuple]:
 def load_config(
     conf_path: Optional[Union[str, Path]] = None,
     enforce_perms: Optional[bool] = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Load and parse configuration without shell execution.
 
     Args:
@@ -139,15 +139,15 @@ def load_config(
     return config
 
 
-def get_alerts_topic(config: Dict[str, Any]) -> str:
+def get_alerts_topic(config: dict[str, Any]) -> str:
     return str(config.get("NTFY_ALERTS_TOPIC") or config.get("NTFY_TOPIC") or "")
 
 
-def get_reboot_topic(config: Dict[str, Any]) -> str:
+def get_reboot_topic(config: dict[str, Any]) -> str:
     return str(config.get("NTFY_REBOOT_TOPIC") or config.get("NTFY_TOPIC") or "")
 
 
-def get_control_topic(config: Dict[str, Any]) -> str:
+def get_control_topic(config: dict[str, Any]) -> str:
     return str(
         config.get("NTFY_CONTROL_TOPIC")
         or config.get("NTFY_CMD_TOPIC")
@@ -156,7 +156,7 @@ def get_control_topic(config: Dict[str, Any]) -> str:
     )
 
 
-def get_cmd_topic(config: Dict[str, Any]) -> str:
+def get_cmd_topic(config: dict[str, Any]) -> str:
     return str(
         config.get("NTFY_CMD_TOPIC")
         or config.get("NTFY_CONTROL_TOPIC")
