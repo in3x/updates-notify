@@ -47,7 +47,7 @@ class ConfigSecurityError(Exception):
     """Raised when configuration file permissions or ownership violate security requirements."""
 
 
-def parse_inert_line(line: str) -> tuple | None:
+def parse_inert_line(line: str) -> tuple[str, Any] | None:
     """Parse a single line as inert KEY=VALUE or KEY=( "a" "b" ) without shell execution."""
     stripped = line.strip()
     if not stripped or stripped.startswith("#"):

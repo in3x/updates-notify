@@ -19,7 +19,7 @@ def log_syslog(tag: str, msg: str) -> None:
     try:
         syslog.openlog(tag, syslog.LOG_PID, syslog.LOG_USER)
         syslog.syslog(syslog.LOG_INFO, msg)
-    except (OSError, syslog.error):
+    except OSError:
         pass
 
 
