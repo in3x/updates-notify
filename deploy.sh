@@ -50,77 +50,23 @@ create_new_group_interactive() {
     echo ""
     read -r -p "Enter NTFY machine access token (or press Enter to configure later): " input_token
     if [[ -n "${input_token}" ]]; then
-        sed -i -E "s|^[[:space:]]*#?[[:space:]]*NTFY_TOKEN=.*|NTFY_TOKEN=\"${input_token}\"|" "${conf_path}"
+        pyz_set_config "${conf_path}" "NTFY_TOKEN" "${input_token}"
     fi
 
     read -r -p "Enter Healthchecks.io ping URL (or press Enter to configure later): " input_hc
     if [[ -n "${input_hc}" ]]; then
-        sed -i -E "s|^[[:space:]]*#?[[:space:]]*HC_PING_URL=.*|HC_PING_URL=\"${input_hc}\"|" "${conf_path}"
+        pyz_set_config "${conf_path}" "HC_PING_URL" "${input_hc}"
     fi
 
     SYSTEM_GROUP="${new_group}"
 }
 
-# Require or select system group configuration
-SYSTEM_GROUP="${1:-}"
-
-if [[ -z "${SYSTEM_GROUP}" ]]; then
-    if [[ ! -t 0 ]]; then
-        echo "Error: Non-interactive terminal and no system group argument provided." >&2
-        echo "Usage: sudo $0 <system-group-name>" >&2
-        exit 1
-    fi
-
-    shopt -s nullglob
-    available_groups=()
-    if [[ -d "${REPO_DIR}/site-conf" ]]; then
-        for dir in "${REPO_DIR}/site-conf"/*/; do
-            dir_name="$(basename "${dir}")"
-            conf_files=("${dir}"*.conf)
-            if (( ${#conf_files[@]} > 0 )); then
-                available_groups+=("${dir_name}")
-            fi
-        done
-    fi
-    shopt -u nullglob
-
-    if (( ${#available_groups[@]} == 0 )); then
-        echo "No existing site configurations found in site-conf/."
-        read -r -p "Create a new system group configuration now? [Y/n]: " create_choice
-        create_choice="${create_choice:-Y}"
-        if [[ "${create_choice}" =~ ^[Yy]$ ]]; then
-            create_new_group_interactive
-        else
-            echo "Deployment cancelled by user." >&2
-            exit 0
-        fi
-    else
-        echo "No system group specified. Available configurations in site-conf/:"
-        for i in "${!available_groups[@]}"; do
-            echo "  $(( i + 1 ))) ${available_groups[i]}"
-        done
-        echo "  n) Create a new system group configuration"
-        echo ""
-
-        while true; do
-            read -r -p "Select a configuration to deploy [1-${#available_groups[@]}, 'n' to create new, 'q' to quit]: " selection
-            if [[ "${selection}" =~ ^[Qq]$ ]]; then
-                echo "Deployment cancelled by user." >&2
-                exit 0
-            fi
-            if [[ "${selection}" =~ ^[Nn]$ ]]; then
-                create_new_group_interactive
-                break
-            fi
-            if [[ "${selection}" =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#available_groups[@]} )); then
-                SYSTEM_GROUP="${available_groups[$(( selection - 1 ))]}"
-                break
-            else
-                echo "Invalid selection. Please enter a number between 1 and ${#available_groups[@]}, or 'n' to create new."
-            fi
-        done
-    fi
-fi
+# Dispatch to the Python control plane without shell/sed metacharacter risks.
+# Uses the repo src/ tree (this checkout) so freshly edited code is what runs.
+pyz_set_config() {
+    local conf_path="$1" key="$2" value="$3"
+    PYTHONPATH="${REPO_DIR}/src" python3 -m updates_notify.cli set --config "${conf_path}" "${key}" "${value}"
+}
 
 # Preflight Python 3.9+ Dependency Verification
 ensure_python_dependencies() {
@@ -203,9 +149,74 @@ ensure_python_dependencies() {
 }
 
 echo "==> Deploying updates-notify pipeline to system..."
-echo "    System Group: ${SYSTEM_GROUP}"
 
+# Preflight runs before the site menu: create_new_group_interactive already
+# invokes generate-topic.sh (python3) and pyz_set_config below.
 ensure_python_dependencies
+
+# Require or select system group configuration
+SYSTEM_GROUP="${1:-}"
+echo "    System Group: (selecting...)"
+
+if [[ -z "${SYSTEM_GROUP}" ]]; then
+    if [[ ! -t 0 ]]; then
+        echo "Error: Non-interactive terminal and no system group argument provided." >&2
+        echo "Usage: sudo $0 <system-group-name>" >&2
+        exit 1
+    fi
+
+    shopt -s nullglob
+    available_groups=()
+    if [[ -d "${REPO_DIR}/site-conf" ]]; then
+        for dir in "${REPO_DIR}/site-conf"/*/; do
+            dir_name="$(basename "${dir}")"
+            conf_files=("${dir}"*.conf)
+            if (( ${#conf_files[@]} > 0 )); then
+                available_groups+=("${dir_name}")
+            fi
+        done
+    fi
+    shopt -u nullglob
+
+    if (( ${#available_groups[@]} == 0 )); then
+        echo "No existing site configurations found in site-conf/."
+        read -r -p "Create a new system group configuration now? [Y/n]: " create_choice
+        create_choice="${create_choice:-Y}"
+        if [[ "${create_choice}" =~ ^[Yy]$ ]]; then
+            create_new_group_interactive
+        else
+            echo "Deployment cancelled by user." >&2
+            exit 0
+        fi
+    else
+        echo "No system group specified. Available configurations in site-conf/:"
+        for i in "${!available_groups[@]}"; do
+            echo "  $(( i + 1 ))) ${available_groups[i]}"
+        done
+        echo "  n) Create a new system group configuration"
+        echo ""
+
+        while true; do
+            read -r -p "Select a configuration to deploy [1-${#available_groups[@]}, 'n' to create new, 'q' to quit]: " selection
+            if [[ "${selection}" =~ ^[Qq]$ ]]; then
+                echo "Deployment cancelled by user." >&2
+                exit 0
+            fi
+            if [[ "${selection}" =~ ^[Nn]$ ]]; then
+                create_new_group_interactive
+                break
+            fi
+            if [[ "${selection}" =~ ^[0-9]+$ ]] && (( selection >= 1 && selection <= ${#available_groups[@]} )); then
+                SYSTEM_GROUP="${available_groups[$(( selection - 1 ))]}"
+                break
+            else
+                echo "Invalid selection. Please enter a number between 1 and ${#available_groups[@]}, or 'n' to create new."
+            fi
+        done
+    fi
+fi
+
+echo "    System Group: ${SYSTEM_GROUP}"
 
 # 2. Check and Automatically Install Prerequisites (RHEL/Ubuntu)
 echo "-> Checking and ensuring prerequisites are installed..."

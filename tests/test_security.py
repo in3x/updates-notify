@@ -152,6 +152,23 @@ class TestHMACAndRotation(unittest.TestCase):
         self.assertFalse(valid)
         self.assertIn("future", reason.lower())
 
+    def test_non_canonical_timestamp_rejected(self):
+        """'+123'/'0123' parse to the same int but must not verify against a signature."""
+        now = int(time.time())
+        seed = "abcdef0123456789"
+        sig = compute_hmac(self.secret, self.host, now, seed)
+        for bad_ts in (f"+{now}", f"0{now}", f" {now}"):
+            payload = f"apply_updates:{self.host}:{bad_ts}:{seed}:{sig}"
+            valid, reason = verify_payload(
+                payload,
+                self.config,
+                my_hostname=self.host,
+                nonce_store=self.nonce_store,
+                current_time=now,
+            )
+            self.assertFalse(valid, f"Non-canonical timestamp '{bad_ts}' was accepted")
+            self.assertIn("Malformed timestamp", reason)
+
     def test_secret_rotation_grace_window(self):
         now = int(time.time())
         prev_secret = "oldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldold1"
@@ -362,6 +379,23 @@ class TestTopicManagerLifecycle(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
+
+    def test_set_config_key_metacharacter_safe(self):
+        """set_config_key must write values literally: no sed/re.sub escape injection."""
+        from updates_notify.topic_manager import set_config_key
+
+        conf_file = Path(self.test_dir) / "99-local.conf"
+        conf_file.write_text('NTFY_TOKEN=old\nHC_PING_URL=https://hc-ping.com/abc\n')
+
+        nasty = 'tok|with&special\\1\\g<0>chars'
+        set_config_key(conf_file, "NTFY_TOKEN", nasty)
+        set_config_key(conf_file, "NEW_KEY", "a&b|c\\1")
+
+        content = conf_file.read_text()
+        self.assertIn(f'NTFY_TOKEN="{nasty}"', content)
+        self.assertIn('NEW_KEY="a&b|c\\1"', content)
+        self.assertNotIn('NTFY_TOKEN=old', content)
+        self.assertEqual(stat.S_IMODE(conf_file.stat().st_mode), 0o600)
 
     def test_generate_and_rotate_lifecycle(self):
         conf_file = Path(self.test_dir) / "site-conf" / "mygroup" / "99-local.conf"

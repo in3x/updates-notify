@@ -70,11 +70,15 @@ def atomic_write(target_path: Path, content: str) -> None:
 
 
 def set_config_variable(content: str, key: str, value: str) -> str:
-    """Update or append a KEY=\"VALUE\" line in configuration text."""
+    """Update or append a KEY=\"VALUE\" line in configuration text.
+
+    The replacement is applied via a lambda so the value is treated literally:
+    re.sub would otherwise interpret backslash escapes (\\1, \\g<...>) in it.
+    """
     pattern = re.compile(rf"^[ \t]*#?[ \t]*{re.escape(key)}=.*$", re.MULTILINE)
     replacement = f'{key}="{value}"'
     if pattern.search(content):
-        return pattern.sub(replacement, content, count=1)
+        return pattern.sub(lambda _m: replacement, content, count=1)
     else:
         newline = "" if content.endswith("\n") or not content else "\n"
         return f"{content}{newline}{replacement}\n"
@@ -284,4 +288,18 @@ def rotate_secret(
         print("    Previous Secret:  PURGED & REVOKED (zero grace window)")
     else:
         print(f"    Previous Secret:  {old_secret[:16]}... (valid for next 24 hours)")
+    return target
+
+
+def set_config_key(config_path: str | Path, key: str, value: str) -> Path:
+    """Set KEY=\"VALUE\" in a config file atomically, preserving 0600 perms.
+
+    Used by deploy.sh to write secrets (tokens, URLs) without shell/sed
+    metacharacter injection. Returns the path written.
+    """
+    validate_identifier(key, "Config key")
+    target = Path(config_path)
+    content = target.read_text(encoding="utf-8") if target.is_file() else ""
+    new_content = set_config_variable(content, key, value)
+    atomic_write(target, new_content)
     return target

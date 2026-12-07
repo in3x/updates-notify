@@ -5,7 +5,6 @@
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CONF_FILE="/etc/conditional-reboot.conf.d/99-local.conf"
 HOSTNAME="$(hostname -s 2>/dev/null || echo "${HOSTNAME:-host}")"
 
 _dispatch_pyz() {
@@ -58,7 +57,11 @@ send_ntfy() {
             ;;
     esac
 
-    _dispatch_pyz notify --channel "${channel}" --title "${title}" --message "${message}" --priority "${priority}" ${actions:+--actions "${actions}"} || true
+    local -a extra_args=()
+    if [[ -n "${actions}" ]]; then
+        extra_args=(--actions "${actions}")
+    fi
+    _dispatch_pyz notify --channel "${channel}" --title "${title}" --message "${message}" --priority "${priority}" "${extra_args[@]+"${extra_args[@]}"}" || true
 }
 
 get_apply_updates_action() {

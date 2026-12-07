@@ -10,7 +10,11 @@ from updates_notify.config import get_cmd_topic, load_config
 from updates_notify.crypto import create_signed_payload
 from updates_notify.listener import run_listener
 from updates_notify.telemetry import get_host_identifier, ping_hc, send_ntfy
-from updates_notify.topic_manager import generate_or_update_topic, rotate_secret
+from updates_notify.topic_manager import (
+    generate_or_update_topic,
+    rotate_secret,
+    set_config_key,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,6 +90,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Output configuration file path",
     )
+
+    # Subcommand: set (safe config key writer, no sed metacharacter injection)
+    parser_set = subparsers.add_parser(
+        "set", help="Set KEY=\"VALUE\" in a config file atomically and safely"
+    )
+    parser_set.add_argument("--config", "-c", required=True, help="Path to config file")
+    parser_set.add_argument("key", help="Configuration key (e.g. NTFY_TOKEN)")
+    parser_set.add_argument("value", help="Value to write (treated literally)")
 
     return parser
 
@@ -178,6 +190,14 @@ def main(argv: list[str] | None = None) -> int:
             output = args.arg3
             generate_or_update_topic(group, user, output_path=output)
             return 0
+
+    if args.subcommand == "set":
+        try:
+            set_config_key(args.config, args.key, args.value)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        return 0
 
     return 0
 

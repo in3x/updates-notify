@@ -72,17 +72,15 @@ def process_event(
 
 def trigger_upgrade_runner(
     script_path: str = "/usr/local/bin/apply-all-updates.sh",
-) -> bool:
+) -> None:
     """Invoke the upgrade runner in a non-blocking background thread protected by a lock."""
-    if _upgrade_lock.locked():
-        log_syslog(
-            "remote-listener",
-            "Upgrade execution already in progress. Ignoring duplicate trigger.",
-        )
-        return False
 
     def _worker():
         if not _upgrade_lock.acquire(blocking=False):
+            log_syslog(
+                "remote-listener",
+                "Upgrade execution already in progress. Ignoring duplicate trigger.",
+            )
             return
         try:
             log_syslog(
@@ -117,7 +115,6 @@ def trigger_upgrade_runner(
 
     t = threading.Thread(target=_worker, name="upgrade-worker", daemon=True)
     t.start()
-    return True
 
 
 def run_listener(
@@ -129,9 +126,7 @@ def run_listener(
     cmd_topic = get_cmd_topic(config)
 
     if not cmd_topic:
-        log_syslog(
-            "remote-listener", "NTFY command topic is not configured. Exiting."
-        )
+        log_syslog("remote-listener", "NTFY command topic is not configured. Exiting.")
         return
 
     server = str(config.get("NTFY_URL") or "https://ntfy.sh").rstrip("/")

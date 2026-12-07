@@ -9,6 +9,7 @@ import os
 import secrets
 import socket
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,7 @@ class NonceStore:
         else:
             env_override = os.environ.get("UPDATES_NOTIFY_NONCE_FILE")
             self.path = Path(env_override) if env_override else DEFAULT_NONCE_FILE
+        self._lock = threading.Lock()
 
     def load(self) -> dict[str, int]:
         if not self.path.is_file():
@@ -101,17 +103,18 @@ class NonceStore:
         Returns:
             True if nonce was fresh and successfully recorded, False if already consumed.
         """
-        nonces = self.load()
-        if nonce_key in nonces:
-            return False
+        with self._lock:
+            nonces = self.load()
+            if nonce_key in nonces:
+                return False
 
-        now = int(time.time()) if current_time is None else current_time
-        # Prune entries older than max_age
-        pruned = {k: v for k, v in nonces.items() if (now - v) <= max_age}
-        pruned[nonce_key] = timestamp
+            now = int(time.time()) if current_time is None else current_time
+            # Prune entries older than max_age
+            pruned = {k: v for k, v in nonces.items() if (now - v) <= max_age}
+            pruned[nonce_key] = timestamp
 
-        self.save(pruned)
-        return True
+            self.save(pruned)
+            return True
 
     def save(self, nonces: dict[str, int]) -> None:
         parent = self.path.parent
@@ -143,6 +146,17 @@ class NonceStore:
         self.save({})
 
 
+def _parse_canonical_timestamp(raw: str) -> int | None:
+    """Parse a decimal Unix timestamp, rejecting non-canonical forms.
+
+    int() accepts '+123', ' 123', '0123' etc., but the HMAC is computed over the
+    literal string, so only the exact canonical decimal form may verify.
+    """
+    if not raw.isdigit() or str(int(raw)) != raw:
+        return None
+    return int(raw)
+
+
 def verify_payload(
     payload: str,
     config: dict[str, Any],
@@ -156,11 +170,19 @@ def verify_payload(
         (is_valid, reason_str)
     """
     # 1. Unconditional FLEET_SECRET requirement & rejection of unsigned commands
-    if payload in (
-        "apply_all_updates",
-        "apply_updates",
-    ) or payload.startswith(("apply_updates:", "apply_updates_")) and payload.count(":") < 2:
-        return False, "Unsigned payloads rejected: FLEET_SECRET is unconditionally required"
+    if (
+        payload
+        in (
+            "apply_all_updates",
+            "apply_updates",
+        )
+        or payload.startswith(("apply_updates:", "apply_updates_"))
+        and payload.count(":") < 2
+    ):
+        return (
+            False,
+            "Unsigned payloads rejected: FLEET_SECRET is unconditionally required",
+        )
 
     fleet_secret = config.get("FLEET_SECRET", "").strip()
     if not fleet_secret:
@@ -180,17 +202,15 @@ def verify_payload(
     parts = payload.strip().split(":")
     if len(parts) == 5 and parts[0] == "apply_updates":
         target_host = parts[1]
-        try:
-            cmd_ts = int(parts[2])
-        except ValueError:
+        cmd_ts = _parse_canonical_timestamp(parts[2])
+        if cmd_ts is None:
             return False, "Malformed timestamp in command payload"
         seed = parts[3]
         cmd_sig = parts[4]
     elif len(parts) == 4 and parts[0] == "apply_updates":
         target_host = parts[1]
-        try:
-            cmd_ts = int(parts[2])
-        except ValueError:
+        cmd_ts = _parse_canonical_timestamp(parts[2])
+        if cmd_ts is None:
             return False, "Malformed timestamp in command payload"
         seed = None
         cmd_sig = parts[3]
@@ -198,7 +218,10 @@ def verify_payload(
         return False, f"Unrecognized command payload format: '{payload}'"
 
     if target_host.lower() not in allowed_hosts:
-        return False, f"Target host mismatch: '{target_host}' does not match '{list(allowed_hosts)}'"
+        return (
+            False,
+            f"Target host mismatch: '{target_host}' does not match '{list(allowed_hosts)}'",
+        )
 
     # 3. Expiration Check (Anti-Stale / Anti-Replay TTL)
     now = int(time.time()) if current_time is None else current_time
@@ -226,7 +249,9 @@ def verify_payload(
         sig_valid = True
     elif seed is not None:
         # Check legacy multi-round stretch
-        legacy_sig = compute_legacy_multi_round_hmac(fleet_secret, target_host, cmd_ts, seed)
+        legacy_sig = compute_legacy_multi_round_hmac(
+            fleet_secret, target_host, cmd_ts, seed
+        )
         if hmac.compare_digest(cmd_sig.lower(), legacy_sig.lower()):
             sig_valid = True
 
@@ -250,7 +275,9 @@ def verify_payload(
         nonce_store = NonceStore()
 
     nonce_key = f"{seed}:{cmd_sig}" if seed is not None else f"{cmd_ts}:{cmd_sig}"
-    if not nonce_store.consume(nonce_key, cmd_ts, max_age=MAX_TTL_SECONDS, current_time=now):
+    if not nonce_store.consume(
+        nonce_key, cmd_ts, max_age=MAX_TTL_SECONDS, current_time=now
+    ):
         return False, f"Replay detected: nonce '{nonce_key}' already consumed"
 
     return True, "Valid payload"
