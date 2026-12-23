@@ -46,11 +46,7 @@ set_conf_variable() {
     local var="$2"
     local val="$3"
 
-    if grep -qE "^[[:space:]]*#?[[:space:]]*${var}=" "${file}"; then
-        sed -i -E "s|^[[:space:]]*#?[[:space:]]*${var}=.*|${var}=\"${val}\"|" "${file}"
-    else
-        echo "${var}=\"${val}\"" >> "${file}"
-    fi
+    PYTHONPATH="${REPO_DIR}/src" python3 -m updates_notify.cli set --config "${file}" "${var}" "${val}"
 }
 
 SYSTEM_GROUP="${1:-}"

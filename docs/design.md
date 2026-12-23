@@ -67,7 +67,7 @@ graph TD
     end
 ```    
 ```mermaid
-    subgraph P2 ["2. Conditional Reboot Pipeline (Daily @ 03:00)"]
+    subgraph P2 ["2. Conditional Reboot Pipeline (Deploy-Rendered Window)"]
         F[conditional-reboot.timer] --> G[conditional-reboot.sh]
         G --> H{Reboot Required?}
         H -->|No| I[Log: No Reboot Required]
@@ -83,7 +83,7 @@ graph TD
 | Pipeline | Trigger / Schedule | Responsibility | Telemetry Output |
 | :--- | :--- | :--- | :--- |
 | **Outstanding Updates** | `check-updates.timer` (Daily @ 08:00) | Scans repositories for available packages waiting to be upgraded. | `📦 Updates Available` (includes interactive `[🚀 Apply All Updates]` button). |
-| **Conditional Reboot** | `conditional-reboot.timer` (Daily @ 03:00) | Evaluates post-installation reboot flags (`/run/reboot-required` / `needs-restarting -r`). | `🔄 Reboot Scheduled` (when safe) or `ℹ️ Reboot Deferred` (when blocked). |
+| **Conditional Reboot** | `conditional-reboot.timer` (deploy-rendered 15-minute slots inside the configured window) | Evaluates post-installation reboot flags (`/run/reboot-required` / `needs-restarting -r`). | `🔄 Reboot Scheduled` (when safe) or `ℹ️ Reboot Deferred` (when blocked). |
 
 #### Why Decouple These Pipelines?
 1. **Systems with Available Updates That Do Not Require a Reboot**: A host can have pending package upgrades without needing a restart. Decoupling ensures you are alerted to pending updates without false reboot warnings.
@@ -182,7 +182,8 @@ The pipeline guarantees that conditional reboots and package upgrades never coll
    - For design analysis on future session whitelisting and bypass mechanics, see [Problems for Future Me](future-problems.md).
 
 7. **In-Window Silent Retries (15-Minute Evaluations)**:
-   - `conditional-reboot.timer` evaluates every 15 minutes across the 02:00–05:00 maintenance window using `OnCalendar=*-*-* 02,03,04:00,15,30,45:00` so evaluations do not spill past 05:00.
+   - `deploy.sh` renders `conditional-reboot.timer` from the active maintenance window. The default 02:00–05:00 window produces quarter-hour slots from 02:00 through 04:45; overnight windows produce calendars on both sides of midnight. Start is inclusive and end is exclusive.
+   - `conditional-reboot.sh` validates and imports the current config on every run. Window or array values that cannot be represented safely are rejected instead of silently ignored.
    - When a block is encountered inside the window, it sends **exactly one** detailed alert at the start of the blockage (`reboot_deferred_reported`) and continues retrying silently every 15 minutes.
    - If a transient condition clears (e.g. backup job completes, idle SSH terminal disconnects), the next 15-minute retry detects a clean state and initiates the reboot automatically.
 

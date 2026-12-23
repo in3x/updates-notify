@@ -73,7 +73,9 @@ REGULAR_VAR="safe_value"
 
         # File must NEVER have been touched/created by subshell
         self.assertFalse(canary_file.exists(), "Command substitution was executed!")
-        self.assertFalse(array_canary.exists(), "Array command substitution was executed!")
+        self.assertFalse(
+            array_canary.exists(), "Array command substitution was executed!"
+        )
 
         # Values must remain literal strings
         self.assertEqual(cfg["TEST_PARAM"], f"$(touch {canary_file})")
@@ -172,12 +174,16 @@ class TestHMACAndRotation(unittest.TestCase):
     def test_secret_rotation_grace_window(self):
         now = int(time.time())
         prev_secret = "oldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldoldold1"
-        active_secret = "newnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnew1"
+        active_secret = (
+            "newnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnewnew1"
+        )
 
         config = {
             "FLEET_SECRET": active_secret,
             "FLEET_SECRET_PREVIOUS": prev_secret,
-            "FLEET_SECRET_CREATED_DATE": str(now - 3600),  # Rotated 1 hour ago (within 24h)
+            "FLEET_SECRET_CREATED_DATE": str(
+                now - 3600
+            ),  # Rotated 1 hour ago (within 24h)
         }
 
         # Payload signed with previous secret
@@ -264,12 +270,16 @@ class TestPersistentReplayProtection(unittest.TestCase):
         store.save(initial_data)
 
         # Consume a new entry
-        consumed = store.consume("fresh_seed:freshsig", now, max_age=MAX_TTL_SECONDS, current_time=now)
+        consumed = store.consume(
+            "fresh_seed:freshsig", now, max_age=MAX_TTL_SECONDS, current_time=now
+        )
         self.assertTrue(consumed)
 
         reloaded = store.load()
         self.assertNotIn("old_seed:oldsig", reloaded, "Stale entry was not pruned!")
-        self.assertIn("recent_seed:recentsig", reloaded, "Valid recent entry was wrongly pruned!")
+        self.assertIn(
+            "recent_seed:recentsig", reloaded, "Valid recent entry was wrongly pruned!"
+        )
         self.assertIn("fresh_seed:freshsig", reloaded, "New entry was not recorded!")
 
 
@@ -358,16 +368,22 @@ class TestUnsignedRejection(unittest.TestCase):
         }
 
     def test_apply_all_updates_unconditionally_rejected(self):
-        valid, reason = verify_payload("apply_all_updates", self.config, my_hostname=self.host)
+        valid, reason = verify_payload(
+            "apply_all_updates", self.config, my_hostname=self.host
+        )
         self.assertFalse(valid)
         self.assertIn("Unsigned payloads rejected", reason)
 
     def test_unsigned_host_payload_rejected(self):
-        valid, reason = verify_payload(f"apply_updates:{self.host}", self.config, my_hostname=self.host)
+        valid, reason = verify_payload(
+            f"apply_updates:{self.host}", self.config, my_hostname=self.host
+        )
         self.assertFalse(valid)
         self.assertIn("Unsigned payloads rejected", reason)
 
-        valid_underscore, _ = verify_payload(f"apply_updates_{self.host}", self.config, my_hostname=self.host)
+        valid_underscore, _ = verify_payload(
+            f"apply_updates_{self.host}", self.config, my_hostname=self.host
+        )
         self.assertFalse(valid_underscore)
 
 
@@ -385,17 +401,33 @@ class TestTopicManagerLifecycle(unittest.TestCase):
         from updates_notify.topic_manager import set_config_key
 
         conf_file = Path(self.test_dir) / "99-local.conf"
-        conf_file.write_text('NTFY_TOKEN=old\nHC_PING_URL=https://hc-ping.com/abc\n')
+        conf_file.write_text("NTFY_TOKEN=old\nHC_PING_URL=https://hc-ping.com/abc\n")
 
-        nasty = 'tok|with&special\\1\\g<0>chars'
+        nasty = "tok|with&special$()"
         set_config_key(conf_file, "NTFY_TOKEN", nasty)
-        set_config_key(conf_file, "NEW_KEY", "a&b|c\\1")
+        set_config_key(conf_file, "NEW_KEY", "a&b|c$()")
 
         content = conf_file.read_text()
         self.assertIn(f'NTFY_TOKEN="{nasty}"', content)
-        self.assertIn('NEW_KEY="a&b|c\\1"', content)
-        self.assertNotIn('NTFY_TOKEN=old', content)
+        self.assertIn('NEW_KEY="a&b|c$()"', content)
+        self.assertNotIn("NTFY_TOKEN=old", content)
         self.assertEqual(stat.S_IMODE(conf_file.stat().st_mode), 0o600)
+        loaded = load_config(conf_file, enforce_perms=False)
+        self.assertEqual(loaded["NTFY_TOKEN"], nasty)
+        self.assertEqual(loaded["NEW_KEY"], "a&b|c$()")
+
+    def test_set_config_key_rejects_unsafe_quoting_without_mutation(self):
+        from updates_notify.topic_manager import set_config_key
+
+        conf_file = Path(self.test_dir) / "99-local.conf"
+        original = 'NTFY_TOKEN="old"\n'
+        conf_file.write_text(original)
+
+        for value in ('x"\nFLEET_SECRET="evil', "back\\slash", "line\rbreak"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    set_config_key(conf_file, "NTFY_TOKEN", value)
+                self.assertEqual(conf_file.read_text(), original)
 
     def test_generate_and_rotate_lifecycle(self):
         conf_file = Path(self.test_dir) / "site-conf" / "mygroup" / "99-local.conf"
@@ -409,26 +441,39 @@ class TestTopicManagerLifecycle(unittest.TestCase):
         with open(conf_file) as f:
             c1 = f.read()
         self.assertIn('NTFY_VALID_USER="testuser"', c1)
-        self.assertIn('NTFY_ALERTS_TOPIC=', c1)
-        self.assertIn('NTFY_REBOOT_TOPIC=', c1)
-        self.assertIn('NTFY_CONTROL_TOPIC=', c1)
+        self.assertIn("NTFY_ALERTS_TOPIC=", c1)
+        self.assertIn("NTFY_REBOOT_TOPIC=", c1)
+        self.assertIn("NTFY_CONTROL_TOPIC=", c1)
         self.assertEqual(c1.count("NTFY_CONTROL_TOPIC="), 1)
 
         # 2. Routine rotate
-        rotate_secret("mygroup", config_file=conf_file, emergency=False, nonce_store=self.nonce_store)
+        rotate_secret(
+            "mygroup",
+            config_file=conf_file,
+            emergency=False,
+            nonce_store=self.nonce_store,
+        )
         with open(conf_file) as f:
             c2 = f.read()
-        self.assertIn('FLEET_SECRET_PREVIOUS=', c2)
+        self.assertIn("FLEET_SECRET_PREVIOUS=", c2)
 
         # 3. Emergency rotate
         self.nonce_store.consume("nonce1", int(time.time()))
         self.assertTrue(self.nonce_store.is_consumed("nonce1"))
 
-        rotate_secret("mygroup", config_file=conf_file, emergency=True, nonce_store=self.nonce_store)
+        rotate_secret(
+            "mygroup",
+            config_file=conf_file,
+            emergency=True,
+            nonce_store=self.nonce_store,
+        )
         with open(conf_file) as f:
             c3 = f.read()
         self.assertIn('FLEET_SECRET_PREVIOUS=""', c3)
-        self.assertFalse(self.nonce_store.is_consumed("nonce1"), "Emergency rotation must purge nonces!")
+        self.assertFalse(
+            self.nonce_store.is_consumed("nonce1"),
+            "Emergency rotation must purge nonces!",
+        )
 
 
 if __name__ == "__main__":

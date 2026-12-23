@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import hmac
 import json
 import os
 import secrets
 import socket
-import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+from updates_notify.config import get_config_string
+from updates_notify.storage import atomic_write
 
 DEFAULT_NONCE_FILE = Path("/var/lib/updates-notify/consumed_nonces.json")
 MAX_TTL_SECONDS = 86400
@@ -65,7 +70,7 @@ def create_signed_payload(
 
 
 class NonceStore:
-    """Persistent replay protection store backed by an atomic 0600 JSON file."""
+    """Persistent replay protection with thread, process, and crash safety."""
 
     def __init__(self, path: str | Path | None = None) -> None:
         if path is not None:
@@ -73,23 +78,49 @@ class NonceStore:
         else:
             env_override = os.environ.get("UPDATES_NOTIFY_NONCE_FILE")
             self.path = Path(env_override) if env_override else DEFAULT_NONCE_FILE
+        self._lock_path = self.path.with_name(f"{self.path.name}.lock")
         self._lock = threading.Lock()
 
     def load(self) -> dict[str, int]:
-        if not self.path.is_file():
-            return {}
+        """Load valid nonce data; corruption and I/O errors fail closed."""
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if isinstance(data, dict):
-                    return {str(k): int(v) for k, v in data.items()}
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
-        return {}
+        except FileNotFoundError:
+            return {}
+
+        if not isinstance(data, dict):
+            raise TypeError("Nonce store must contain a JSON object")
+        try:
+            return {str(key): int(value) for key, value in data.items()}
+        except (TypeError, ValueError, OverflowError) as e:
+            raise ValueError("Nonce store contains an invalid timestamp") from e
 
     def is_consumed(self, nonce_key: str) -> bool:
         nonces = self.load()
         return nonce_key in nonces
+
+    @contextmanager
+    def _interprocess_lock(self) -> Iterator[None]:
+        """Lock a stable sidecar inode across atomic nonce-file replacements."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(self._lock_path, flags, 0o600)
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "r+") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def _save_unlocked(self, nonces: dict[str, int]) -> None:
+        atomic_write(self.path, json.dumps(nonces, indent=2))
+
+    def save(self, nonces: dict[str, int]) -> None:
+        """Replace the nonce store while excluding other threads and processes."""
+        with self._lock, self._interprocess_lock():
+            self._save_unlocked(nonces)
 
     def consume(
         self,
@@ -98,48 +129,17 @@ class NonceStore:
         max_age: int = MAX_TTL_SECONDS,
         current_time: int | None = None,
     ) -> bool:
-        """Check if nonce has been consumed; if not, persist it and prune stale entries.
-
-        Returns:
-            True if nonce was fresh and successfully recorded, False if already consumed.
-        """
-        with self._lock:
+        """Atomically check and record a nonce across threads and processes."""
+        with self._lock, self._interprocess_lock():
             nonces = self.load()
             if nonce_key in nonces:
                 return False
 
             now = int(time.time()) if current_time is None else current_time
-            # Prune entries older than max_age
             pruned = {k: v for k, v in nonces.items() if (now - v) <= max_age}
             pruned[nonce_key] = timestamp
-
-            self.save(pruned)
+            self._save_unlocked(pruned)
             return True
-
-    def save(self, nonces: dict[str, int]) -> None:
-        parent = self.path.parent
-        try:
-            parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass
-
-        target_dir = parent if parent.is_dir() else None
-        tmp_fd, tmp_path = tempfile.mkstemp(
-            dir=target_dir, prefix="nonces_", suffix=".tmp"
-        )
-        try:
-            os.fchmod(tmp_fd, 0o600)
-            with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
-                json.dump(nonces, f, indent=2)
-            os.replace(tmp_path, self.path)
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
-        except (OSError, json.JSONDecodeError):
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
-            raise
 
     def clear(self) -> None:
         """Purge all recorded nonces (e.g. during emergency secret rotation)."""
@@ -157,6 +157,15 @@ def _parse_canonical_timestamp(raw: str) -> int | None:
     return int(raw)
 
 
+def _is_unsigned_command(payload: str) -> bool:
+    """Return whether a payload is an explicitly unsupported unsigned command."""
+    if payload in ("apply_all_updates", "apply_updates"):
+        return True
+    return payload.startswith(("apply_updates:", "apply_updates_")) and (
+        payload.count(":") < 2
+    )
+
+
 def verify_payload(
     payload: str,
     config: dict[str, Any],
@@ -170,21 +179,18 @@ def verify_payload(
         (is_valid, reason_str)
     """
     # 1. Unconditional FLEET_SECRET requirement & rejection of unsigned commands
-    if (
-        payload
-        in (
-            "apply_all_updates",
-            "apply_updates",
-        )
-        or payload.startswith(("apply_updates:", "apply_updates_"))
-        and payload.count(":") < 2
-    ):
+    if not isinstance(payload, str):
+        return False, "Payload must be a string"
+    if _is_unsigned_command(payload):
         return (
             False,
             "Unsigned payloads rejected: FLEET_SECRET is unconditionally required",
         )
 
-    fleet_secret = config.get("FLEET_SECRET", "").strip()
+    try:
+        fleet_secret = get_config_string(config, "FLEET_SECRET")
+    except (TypeError, ValueError) as e:
+        return False, str(e)
     if not fleet_secret:
         return False, "FLEET_SECRET is required but not configured on this host"
 
@@ -235,7 +241,10 @@ def verify_payload(
         )
 
     # 4. Cryptographic HMAC Verification with 24h grace window for rotated secrets
-    prev_secret = config.get("FLEET_SECRET_PREVIOUS", "").strip()
+    try:
+        prev_secret = get_config_string(config, "FLEET_SECRET_PREVIOUS")
+    except (TypeError, ValueError) as e:
+        return False, str(e)
     try:
         created_date = int(config.get("FLEET_SECRET_CREATED_DATE") or 0)
     except (ValueError, TypeError):
@@ -275,9 +284,13 @@ def verify_payload(
         nonce_store = NonceStore()
 
     nonce_key = f"{seed}:{cmd_sig}" if seed is not None else f"{cmd_ts}:{cmd_sig}"
-    if not nonce_store.consume(
-        nonce_key, cmd_ts, max_age=MAX_TTL_SECONDS, current_time=now
-    ):
+    try:
+        consumed = nonce_store.consume(
+            nonce_key, cmd_ts, max_age=MAX_TTL_SECONDS, current_time=now
+        )
+    except (OSError, TypeError, ValueError) as e:
+        return False, f"Replay protection unavailable: {e}"
+    if not consumed:
         return False, f"Replay detected: nonce '{nonce_key}' already consumed"
 
     return True, "Valid payload"

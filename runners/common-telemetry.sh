@@ -64,8 +64,28 @@ send_ntfy() {
     _dispatch_pyz notify --channel "${channel}" --title "${title}" --message "${message}" --priority "${priority}" "${extra_args[@]+"${extra_args[@]}"}" || true
 }
 
-get_apply_updates_action() {
-    _dispatch_pyz action-btn
+is_in_maintenance_window() {
+    local current="$1"
+    local start="$2"
+    local end="$3"
+    local current_minutes=$((10#${current%%:*} * 60 + 10#${current##*:}))
+    local start_minutes=$((10#${start%%:*} * 60 + 10#${start##*:}))
+    local end_minutes=$((10#${end%%:*} * 60 + 10#${end##*:}))
+
+    if (( start_minutes < end_minutes )); then
+        (( current_minutes >= start_minutes && current_minutes < end_minutes ))
+    else
+        (( current_minutes >= start_minutes || current_minutes < end_minutes ))
+    fi
+}
+
+send_ntfy_apply_action() {
+    local channel="${1:-control}"
+    local title="${2:-System Alert}"
+    local message="${3:-No message body provided.}"
+    local priority="${4:-default}"
+
+    _dispatch_pyz notify --apply-action --channel "${channel}" --title "${title}" --message "${message}" --priority "${priority}"
 }
 
 failure_handler() {

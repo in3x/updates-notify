@@ -7,11 +7,11 @@ import os
 import re
 import secrets
 import shutil
-import tempfile
 import time
 from pathlib import Path
 
 from updates_notify.crypto import NonceStore
+from updates_notify.storage import atomic_write
 
 ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
 
@@ -46,35 +46,19 @@ def create_backup(target_path: Path) -> Path:
     return backup_path
 
 
-def atomic_write(target_path: Path, content: str) -> None:
-    """Write content to target path atomically via tempfile + os.replace() with 0600 permissions."""
-    parent = target_path.parent
-    parent.mkdir(parents=True, exist_ok=True)
-
-    tmp_fd, tmp_path = tempfile.mkstemp(
-        dir=parent, prefix=f"{target_path.name}_", suffix=".tmp"
-    )
-    try:
-        os.fchmod(tmp_fd, 0o600)
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
-            f.write(content)
-        os.replace(tmp_path, target_path)
-        try:
-            os.chmod(target_path, 0o600)
-        except OSError:
-            pass
-    except (OSError, UnicodeEncodeError):
-        if os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-        raise
-
-
 def set_config_variable(content: str, key: str, value: str) -> str:
     """Update or append a KEY=\"VALUE\" line in configuration text.
 
     The replacement is applied via a lambda so the value is treated literally:
     re.sub would otherwise interpret backslash escapes (\\1, \\g<...>) in it.
     """
+    if not isinstance(value, str):
+        raise TypeError("Config value must be a string")
+    if any(char in value for char in ('"', "\\", "\n", "\r")):
+        raise ValueError(
+            "Config value cannot contain double quotes, backslashes, or newlines"
+        )
+
     pattern = re.compile(rf"^[ \t]*#?[ \t]*{re.escape(key)}=.*$", re.MULTILINE)
     replacement = f'{key}="{value}"'
     if pattern.search(content):
@@ -92,7 +76,9 @@ def remove_config_variable(content: str, key: str) -> str:
 
 def extract_config_variable(content: str, key: str) -> str | None:
     """Extract string value of KEY=... if present."""
-    match = re.search(rf"^[ \t]*{re.escape(key)}=[\"']?(.*?)[\"']?[ \t]*$", content, re.MULTILINE)
+    match = re.search(
+        rf"^[ \t]*{re.escape(key)}=[\"']?(.*?)[\"']?[ \t]*$", content, re.MULTILINE
+    )
     return match.group(1) if match else None
 
 
@@ -176,7 +162,6 @@ def generate_or_update_topic(
         print(f"    Alerts Topic:  {hex_prefix}-{group}-alerts")
         print(f"    Reboot Topic:  {hex_prefix}-{group}-reboot")
         print(f"    Control Topic: {hex_prefix}-{group}-control")
-        print(f"    Fleet Secret:  {fleet_secret[:16]}... (256-bit)")
         return target
 
     # File exists: update while strictly preserving existing values
@@ -207,9 +192,7 @@ def generate_or_update_topic(
         new_secret = secrets.token_hex(32)
         now_ts = int(time.time())
         content = set_config_variable(content, "FLEET_SECRET", new_secret)
-        content = set_config_variable(
-            content, "FLEET_SECRET_CREATED_DATE", str(now_ts)
-        )
+        content = set_config_variable(content, "FLEET_SECRET_CREATED_DATE", str(now_ts))
 
     # 3. User
     if user != "your-ntfy-username":
@@ -260,9 +243,7 @@ def rotate_secret(
         content = remove_config_variable(content, "FLEET_SECRET_PREVIOUS")
         content = remove_config_variable(content, "FLEET_SECRET")
         content = set_config_variable(content, "FLEET_SECRET", new_secret)
-        content = set_config_variable(
-            content, "FLEET_SECRET_CREATED_DATE", str(now_ts)
-        )
+        content = set_config_variable(content, "FLEET_SECRET_CREATED_DATE", str(now_ts))
         content = set_config_variable(content, "FLEET_SECRET_PREVIOUS", "")
 
         # Clear consumed nonces store
@@ -271,23 +252,18 @@ def rotate_secret(
         nonce_store.clear()
         print("   Cleared persistent replay nonces store.")
     else:
-        print(f"==> Performing routine secret rotation for '{group}' (24h grace window)...")
-        if old_secret:
-            content = set_config_variable(
-                content, "FLEET_SECRET_PREVIOUS", old_secret
-            )
-        content = set_config_variable(content, "FLEET_SECRET", new_secret)
-        content = set_config_variable(
-            content, "FLEET_SECRET_CREATED_DATE", str(now_ts)
+        print(
+            f"==> Performing routine secret rotation for '{group}' (24h grace window)..."
         )
+        if old_secret:
+            content = set_config_variable(content, "FLEET_SECRET_PREVIOUS", old_secret)
+        content = set_config_variable(content, "FLEET_SECRET", new_secret)
+        content = set_config_variable(content, "FLEET_SECRET_CREATED_DATE", str(now_ts))
 
     atomic_write(target, content)
     print(f"    Config file:      {target}")
-    print(f"    New Fleet Secret: {new_secret[:16]}... (256-bit)")
     if emergency:
         print("    Previous Secret:  PURGED & REVOKED (zero grace window)")
-    else:
-        print(f"    Previous Secret:  {old_secret[:16]}... (valid for next 24 hours)")
     return target
 
 

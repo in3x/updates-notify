@@ -658,7 +658,7 @@ install_file_safely "${REPO_DIR}/runners/generate-topic.sh" "/opt/updates-notify
 
 echo "-> Creating symlinks in /usr/local/bin/"
 install -d -m 0755 /usr/local/bin
-local -a bin_scripts=(
+bin_scripts=(
     "common-telemetry.sh"
     "apt-post-install-telemetry.sh"
     "conditional-reboot.sh"
@@ -744,7 +744,14 @@ fi
 # 7. Install Systemd Units
 echo "-> Checking systemd units in /etc/systemd/system/"
 install_file_safely "${REPO_DIR}/units/conditional-reboot.service" "/etc/systemd/system/conditional-reboot.service" 0644
-install_file_safely "${REPO_DIR}/units/conditional-reboot.timer" "/etc/systemd/system/conditional-reboot.timer" 0644
+RENDERED_TIMER="$(mktemp)"
+if ! /opt/updates-notify/libexec/updates-notify.pyz reboot-timer --config "${CONF_FILE}" --template "${REPO_DIR}/units/conditional-reboot.timer" > "${RENDERED_TIMER}"; then
+    rm -f "${RENDERED_TIMER}"
+    echo "Error: Could not render conditional-reboot.timer from ${CONF_FILE}" >&2
+    exit 1
+fi
+install_file_safely "${RENDERED_TIMER}" "/etc/systemd/system/conditional-reboot.timer" 0644
+rm -f "${RENDERED_TIMER}"
 install_file_safely "${REPO_DIR}/units/check-updates.service" "/etc/systemd/system/check-updates.service" 0644
 install_file_safely "${REPO_DIR}/units/check-updates.timer" "/etc/systemd/system/check-updates.timer" 0644
 install_file_safely "${REPO_DIR}/units/post-boot-notify.service" "/etc/systemd/system/post-boot-notify.service" 0644
@@ -756,7 +763,8 @@ install_file_safely "${REPO_DIR}/units/failure-notification@.service" "/etc/syst
 # 8. Reload Systemd & Enable Timers and Services
 echo "-> Reloading systemd daemon and enabling timers and services..."
 systemctl daemon-reload
-systemctl enable --now conditional-reboot.timer
+systemctl enable conditional-reboot.timer
+systemctl restart conditional-reboot.timer
 systemctl enable --now check-updates.timer
 systemctl enable --now pending-updates-digest.timer
 systemctl enable post-boot-notify.service

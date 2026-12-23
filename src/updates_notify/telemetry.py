@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import syslog
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -28,6 +29,11 @@ def get_host_identifier() -> str:
         return socket.gethostname().split(".")[0]
     except OSError:
         return "host"
+
+
+def _http_header_value(value: str) -> str:
+    """Preserve UTF-8 header bytes through http.client's Latin-1 encoder."""
+    return value.encode("utf-8").decode("latin-1")
 
 
 def send_ntfy(
@@ -74,12 +80,18 @@ def send_ntfy(
     }
 
     token = str(config.get("NTFY_TOKEN") or "").strip()
-    if token and token != "your-token-here":
+    if token == "your-token-here":
+        log_syslog(
+            "ntfy-dispatch",
+            "WARNING: NTFY_TOKEN is the shipped placeholder; Authorization is disabled.",
+        )
+    elif token:
         headers["Authorization"] = f"Bearer {token}"
 
     if actions:
         headers["Actions"] = actions
 
+    headers = {key: _http_header_value(value) for key, value in headers.items()}
     data = formatted_message.encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
 
@@ -97,6 +109,17 @@ def send_ntfy(
     except (OSError, TimeoutError) as e:
         log_syslog("ntfy-dispatch", f"ERROR: Unexpected dispatch exception: {e}")
         return False
+
+
+def _redacted_hc_destination(url: str) -> str:
+    """Return only scheme and hostname for logs, never the secret URL path."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme and parsed.hostname:
+            return f"{parsed.scheme}://{parsed.hostname}/<redacted>"
+    except ValueError:
+        pass
+    return "<redacted>"
 
 
 def ping_hc(
@@ -117,18 +140,27 @@ def ping_hc(
     if status:
         target_url = f"{target_url}/{status.lstrip('/')}"
 
+    destination = _redacted_hc_destination(target_url)
     log_syslog(
         "hc-dispatch",
-        f"Status='{status or 'success'}' URL='{target_url}'",
+        f"Status='{status or 'success'}' URL='{destination}'",
     )
 
-    req = urllib.request.Request(target_url, headers={"User-Agent": "updates-notify/2.0"})
+    req = urllib.request.Request(
+        target_url, headers={"User-Agent": "updates-notify/2.0"}
+    )
     try:
         with urllib.request.urlopen(req, timeout=10):
             return True
     except urllib.error.URLError as e:
-        log_syslog("hc-dispatch", f"ERROR: Healthchecks ping failed: {e}")
+        log_syslog(
+            "hc-dispatch",
+            f"ERROR: Healthchecks ping to {destination} failed ({type(e).__name__}).",
+        )
         return False
     except (OSError, TimeoutError) as e:
-        log_syslog("hc-dispatch", f"ERROR: Healthchecks unexpected exception: {e}")
+        log_syslog(
+            "hc-dispatch",
+            f"ERROR: Healthchecks ping to {destination} failed ({type(e).__name__}).",
+        )
         return False

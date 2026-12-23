@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+from typing import Any
 
 from updates_notify import __version__
-from updates_notify.config import get_cmd_topic, load_config
+from updates_notify.config import (
+    get_cmd_topic,
+    get_config_string,
+    load_config,
+    render_reboot_config_export,
+    render_reboot_timer,
+)
 from updates_notify.crypto import create_signed_payload
 from updates_notify.listener import run_listener
 from updates_notify.telemetry import get_host_identifier, ping_hc, send_ntfy
@@ -31,8 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="subcommand", required=False)
 
     # Subcommand: listen
-    parser_listen = subparsers.add_parser("listen", help="Run NTFY command stream listener")
-    parser_listen.add_argument("--config", "-c", default=None, help="Path to 99-local.conf")
+    parser_listen = subparsers.add_parser(
+        "listen", help="Run NTFY command stream listener"
+    )
+    parser_listen.add_argument(
+        "--config", "-c", default=None, help="Path to 99-local.conf"
+    )
     parser_listen.add_argument(
         "--no-enforce-perms",
         action="store_true",
@@ -51,16 +63,43 @@ def build_parser() -> argparse.ArgumentParser:
     parser_notify.add_argument("--message", default=None)
     parser_notify.add_argument("--priority", default=None)
     parser_notify.add_argument("--actions", default=None)
+    parser_notify.add_argument(
+        "--apply-action",
+        action="store_true",
+        help="Build and attach the signed Apply Updates action inside Python",
+    )
     parser_notify.add_argument("--config", "-c", default=None)
 
     # Subcommand: hc
     parser_hc = subparsers.add_parser("hc", help="Ping Healthchecks.io monitoring URL")
-    parser_hc.add_argument("status", nargs="?", default=None, help="Optional status (e.g. fail)")
+    parser_hc.add_argument(
+        "status", nargs="?", default=None, help="Optional status (e.g. fail)"
+    )
     parser_hc.add_argument("--config", "-c", default=None)
 
     # Subcommand: action-btn
-    parser_act = subparsers.add_parser("action-btn", help="Output NTFY action button header")
+    parser_act = subparsers.add_parser(
+        "action-btn", help="Output a redacted NTFY action button header"
+    )
     parser_act.add_argument("--config", "-c", default=None)
+    parser_act.add_argument(
+        "--include-token",
+        action="store_true",
+        help="Include the bearer token (interactive use only; exposes it on stdout)",
+    )
+
+    parser_export = subparsers.add_parser(
+        "export-reboot-config",
+        help="Validate and export reboot settings as safe Bash assignments",
+    )
+    parser_export.add_argument("--config", "-c", default=None)
+
+    parser_timer = subparsers.add_parser(
+        "reboot-timer",
+        help="Render a systemd timer for the configured maintenance window",
+    )
+    parser_timer.add_argument("--config", "-c", default=None)
+    parser_timer.add_argument("--template", required=True, help="Timer template path")
 
     # Subcommand: topic
     parser_topic = subparsers.add_parser(
@@ -93,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Subcommand: set (safe config key writer, no sed metacharacter injection)
     parser_set = subparsers.add_parser(
-        "set", help="Set KEY=\"VALUE\" in a config file atomically and safely"
+        "set", help='Set KEY="VALUE" in a config file atomically and safely'
     )
     parser_set.add_argument("--config", "-c", required=True, help="Path to config file")
     parser_set.add_argument("key", help="Configuration key (e.g. NTFY_TOKEN)")
@@ -102,14 +141,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def handle_action_btn(config_path: str | None = None) -> int:
-    config = load_config(config_path)
+def build_apply_updates_action(
+    config: dict[str, Any], include_token: bool = False
+) -> str | None:
+    """Build an action in memory; callers control whether credentials are exposed."""
     cmd_topic = get_cmd_topic(config)
     if not cmd_topic:
-        return 0
+        return None
 
     host_tag = get_host_identifier()
-    fleet_secret = config.get("FLEET_SECRET", "").strip()
+    fleet_secret = get_config_string(config, "FLEET_SECRET")
     if fleet_secret:
         body = create_signed_payload(fleet_secret, host_tag)
     else:
@@ -120,10 +161,23 @@ def handle_action_btn(config_path: str | None = None) -> int:
         f"http, 🚀 Apply Updates ({host_tag}), {server}/{cmd_topic}, "
         f"body={body}, clear=true, headers.Priority=1"
     )
-    token = str(config.get("NTFY_TOKEN") or "").strip()
-    if token and token != "your-token-here":
+    token = get_config_string(config, "NTFY_TOKEN")
+    if include_token and token and token != "your-token-here":
         action += f", headers.Authorization=Bearer {token}"
+    return action
 
+
+def handle_action_btn(
+    config_path: str | None = None, include_token: bool = False
+) -> int:
+    config = load_config(config_path)
+    try:
+        action = build_apply_updates_action(config, include_token=include_token)
+    except (TypeError, ValueError) as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    if action is None:
+        return 0
     print(action)
     return 0
 
@@ -150,6 +204,14 @@ def main(argv: list[str] | None = None) -> int:
         actions = args.actions or args.actions_pos
 
         config = load_config(args.config)
+        if args.apply_action:
+            if actions:
+                parser.error("--apply-action cannot be combined with --actions")
+            try:
+                actions = build_apply_updates_action(config, include_token=True)
+            except (TypeError, ValueError) as e:
+                print(f"Error: {e}", file=sys.stderr)
+                return 1
         ok = send_ntfy(
             channel=channel,
             title=title,
@@ -166,7 +228,28 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if ok else 1
 
     if args.subcommand == "action-btn":
-        return handle_action_btn(args.config)
+        return handle_action_btn(args.config, include_token=args.include_token)
+
+    if args.subcommand == "export-reboot-config":
+        config = load_config(args.config)
+        try:
+            output = render_reboot_config_export(config)
+        except (TypeError, ValueError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        print(output, end="")
+        return 0
+
+    if args.subcommand == "reboot-timer":
+        try:
+            config = load_config(args.config)
+            template = Path(args.template).read_text(encoding="utf-8")
+            output = render_reboot_timer(config, template)
+        except (OSError, TypeError, ValueError) as e:
+            print(f"Error: {e}", file=sys.stderr)
+            return 1
+        print(output, end="")
+        return 0
 
     if args.subcommand == "topic":
         if args.rotate_emergency or args.rotate_secret:
@@ -194,12 +277,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.subcommand == "set":
         try:
             set_config_key(args.config, args.key, args.value)
-        except ValueError as e:
+        except (TypeError, ValueError) as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
         return 0
 
-    return 0
+    parser.error(f"Unknown subcommand: {args.subcommand}")
 
 
 if __name__ == "__main__":

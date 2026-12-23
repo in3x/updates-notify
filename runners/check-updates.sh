@@ -29,7 +29,6 @@ if [[ -z "${PENDING_UPDATES}" ]]; then
 fi
 
 # 4. Format Telemetry & Dispatch to Dedicated Channels
-ACTION_BTN=$(get_apply_updates_action)
 ALERTS_MESSAGE="Available for upgrade on ${HOSTNAME}: ${PENDING_UPDATES}."
 CONTROL_MESSAGE="${PENDING_UPDATES} ready to install.\n\nSee alerts topic for full package breakdown. Tap below to apply."
 
@@ -38,8 +37,8 @@ logger -t check-updates "Outstanding updates detected: ${PENDING_UPDATES}"
 # Observer Stream (Alerts): Full detailed package list, NO action buttons
 send_ntfy "alerts" "📦 Updates Available" "${ALERTS_MESSAGE}" "default"
 
-# Control Stream (Admin): Concise summary pointing to alerts + signed action button
-send_ntfy "control" "🚀 Ready to Upgrade" "${CONTROL_MESSAGE}" "default" "${ACTION_BTN}"
+# Control Stream (Admin): Python attaches the signed action without exposing its token.
+send_ntfy_apply_action "control" "🚀 Ready to Upgrade" "${CONTROL_MESSAGE}" "default"
 
 ping_hc ""
 

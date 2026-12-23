@@ -82,7 +82,9 @@ apply_updates:<target_hostname>:<unix_timestamp>:<random_seed>:<stretched_hmac_s
 ### Cryptographic In-Memory Algorithm
 The Python control plane (`updates_notify/crypto.py`) implements constant-time HMAC-SHA256 signing and verification:
 ```python
-def compute_hmac(secret: str, host: str, timestamp: Union[int, str], seed: Optional[str] = None) -> str:
+def compute_hmac(
+    secret: str, host: str, timestamp: Union[int, str], seed: Optional[str] = None
+) -> str:
     """Compute single-pass HMAC-SHA256 digest strictly in memory."""
     if seed is not None:
         data = f"{host}:{timestamp}:{seed}".encode("utf-8")
@@ -163,7 +165,7 @@ To prevent the control payload from producing noise or waking your phone:
 `remote-update-listener.sh` connects to the structured NTFY JSON event stream (`/json`) rather than raw text:
 - In the JSON stream, NTFY supplies the authenticated account name in the `"username"` field.
 - **Mandatory Username Enforcement**: Topic generation (`generate-topic.sh`) requires a valid `ntfy-valid-user` username upfront to prevent unauthorized namespace squatting.
-- If `NTFY_VALID_USER` is configured in `/etc/conditional-reboot.conf.d/99-local.conf`, the listener drops any message published by unauthorized accounts and audits the security violation:
+- If `NTFY_VALID_USER` contains a real username in `/etc/conditional-reboot.conf.d/99-local.conf`, the listener drops any message published by unauthorized accounts and audits the security violation. An unset value or the shipped placeholder logs a loud warning that publisher ACL is disabled; mandatory HMAC verification remains active either way. A placeholder `NTFY_TOKEN` likewise logs that the Authorization header is disabled:
   ```bash
   if [[ -n "${EXPECTED_USER}" && -n "${sender_user}" && "${sender_user}" != "${EXPECTED_USER}" ]]; then
       logger -t remote-listener "SECURITY VIOLATION: Blocked execution attempt from unauthorized publisher '${sender_user}'"

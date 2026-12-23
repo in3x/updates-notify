@@ -12,31 +12,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common-telemetry.sh"
 trap 'failure_handler ${LINENO}' ERR
 
-# 3. Script Logic, Defaults & OS Family Detection
-MAINTENANCE_WINDOW_START="${MAINTENANCE_WINDOW_START:-02:00}"
-MAINTENANCE_WINDOW_END="${MAINTENANCE_WINDOW_END:-05:00}"
-REBOOT_DELAY_MINUTES="${REBOOT_DELAY_MINUTES:-5}"
+# 3. Load Validated Config & Detect OS Family
+# The assignment preserves the exporter's exit status; sourcing happens only on success.
+REBOOT_CONFIG_EXPORT="$(_dispatch_pyz export-reboot-config)"
+source /dev/stdin <<< "${REBOOT_CONFIG_EXPORT}"
+unset REBOOT_CONFIG_EXPORT
 
 OS_FAMILY="unknown"
 if [[ -f /etc/debian_version ]]; then
     OS_FAMILY="debian"
 elif [[ -f /etc/redhat-release ]]; then
     OS_FAMILY="rhel"
-fi
-
-if [[ -z "${BLOCKED_PROCESSES+x}" ]]; then
-    BLOCKED_PROCESSES=("backup_job" "db_migration" "rsync" "check-updates")
-    case "${OS_FAMILY}" in
-        debian)
-            BLOCKED_PROCESSES+=("apt" "apt-get" "dpkg" "unattended-upgrade")
-            ;;
-        rhel)
-            BLOCKED_PROCESSES+=("dnf" "yum" "rpm")
-            ;;
-        *)
-            BLOCKED_PROCESSES+=("apt" "apt-get" "dpkg" "unattended-upgrade" "dnf" "yum" "rpm")
-            ;;
-    esac
 fi
 
 FAIL_FLAG_FILE="/run/package-update.failed"
@@ -144,10 +130,10 @@ for proc in "${BLOCKED_PROCESSES[@]}"; do
     fi
 done
 
-# Check D: Maintenance Window
+# Check D: Maintenance Window (start inclusive, end exclusive, overnight aware)
 CURRENT_TIME=$(date +%H:%M)
 IN_WINDOW=true
-if [[ "${CURRENT_TIME}" < "${MAINTENANCE_WINDOW_START}" || "${CURRENT_TIME}" > "${MAINTENANCE_WINDOW_END}" ]]; then
+if ! is_in_maintenance_window "${CURRENT_TIME}" "${MAINTENANCE_WINDOW_START}" "${MAINTENANCE_WINDOW_END}"; then
     IN_WINDOW=false
     soft_blocks+=("Outside maintenance window (current: ${CURRENT_TIME}, window: ${MAINTENANCE_WINDOW_START}-${MAINTENANCE_WINDOW_END})")
     audit_log_entries+=("[Soft] outside_window: ${CURRENT_TIME} (window: ${MAINTENANCE_WINDOW_START}-${MAINTENANCE_WINDOW_END})")

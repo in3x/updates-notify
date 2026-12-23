@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import threading
 import time
@@ -10,11 +12,12 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from updates_notify.config import get_cmd_topic, load_config
+from updates_notify.config import get_cmd_topic, get_config_string, load_config
 from updates_notify.crypto import NonceStore, verify_payload
 from updates_notify.telemetry import log_syslog
 
 _upgrade_lock = threading.Lock()
+UPGRADE_RUNNER_TIMEOUT_SECONDS = 4 * 60 * 60
 
 
 def process_event(
@@ -37,13 +40,19 @@ def process_event(
     else:
         payload = event_data
 
+    if not isinstance(payload, dict):
+        return False, "Invalid event payload: expected a JSON object"
+
     # Ignore keepalive, open, or non-message events
     event_type = payload.get("event")
     if event_type != "message":
         return False, f"Ignored non-message event type: '{event_type}'"
 
     # 1. Fail-Closed Publisher Access Control (ACL)
-    expected_user = str(config.get("NTFY_VALID_USER") or "").strip()
+    try:
+        expected_user = get_config_string(config, "NTFY_VALID_USER")
+    except (TypeError, ValueError) as e:
+        return False, f"Invalid publisher ACL configuration: {e}"
     if expected_user and expected_user != "your-ntfy-username":
         sender_user = payload.get("username")
         if not sender_user or sender_user != expected_user:
@@ -53,6 +62,8 @@ def process_event(
             )
 
     msg = payload.get("message", "")
+    if not isinstance(msg, str):
+        return False, "Invalid message content: expected a string"
     if not msg:
         return False, "Empty message content"
 
@@ -72,6 +83,7 @@ def process_event(
 
 def trigger_upgrade_runner(
     script_path: str = "/usr/local/bin/apply-all-updates.sh",
+    timeout: float = UPGRADE_RUNNER_TIMEOUT_SECONDS,
 ) -> None:
     """Invoke the upgrade runner in a non-blocking background thread protected by a lock."""
 
@@ -92,8 +104,23 @@ def trigger_upgrade_runner(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                start_new_session=True,
             )
-            out, _ = proc.communicate()
+            try:
+                out, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except OSError:
+                    proc.kill()
+                proc.communicate()
+                log_syslog(
+                    "remote-listener",
+                    f"ERROR: {script_path} exceeded {timeout}s; killed and reaped.",
+                )
+                return
             if proc.returncode != 0:
                 summary = out[-300:].replace("\n", " ") if out else "no output"
                 log_syslog(
@@ -131,16 +158,38 @@ def run_listener(
 
     server = str(config.get("NTFY_URL") or "https://ntfy.sh").rstrip("/")
     stream_url = f"{server}/{cmd_topic}/json"
-    expected_user = config.get("NTFY_VALID_USER")
+    try:
+        expected_user = get_config_string(config, "NTFY_VALID_USER")
+        token = get_config_string(config, "NTFY_TOKEN")
+    except (TypeError, ValueError) as e:
+        log_syslog("remote-listener", f"Invalid listener configuration: {e}")
+        return
 
     log_syslog(
         "remote-listener",
         f"Starting hardened NTFY remote listener on topic '{cmd_topic}'...",
     )
-    if expected_user and expected_user != "your-ntfy-username":
+    if expected_user == "your-ntfy-username":
+        log_syslog(
+            "remote-listener",
+            "WARNING: NTFY_VALID_USER is the shipped placeholder; publisher ACL is "
+            "DISABLED. HMAC verification remains required.",
+        )
+    elif expected_user:
         log_syslog(
             "remote-listener",
             f"Publisher ACL enabled. Enforcing sender username='{expected_user}'.",
+        )
+    else:
+        log_syslog(
+            "remote-listener",
+            "WARNING: NTFY_VALID_USER is unset; publisher ACL is DISABLED. "
+            "HMAC verification remains required.",
+        )
+    if token == "your-token-here":
+        log_syslog(
+            "remote-listener",
+            "WARNING: NTFY_TOKEN is the shipped placeholder; Authorization is disabled.",
         )
 
     nonce_store = NonceStore()
@@ -148,7 +197,6 @@ def run_listener(
 
     while True:
         headers = {}
-        token = str(config.get("NTFY_TOKEN") or "").strip()
         if token and token != "your-token-here":
             headers["Authorization"] = f"Bearer {token}"
 
@@ -165,11 +213,21 @@ def run_listener(
                     if not line:
                         continue
 
-                    accepted, reason = process_event(
-                        line,
-                        config=config,
-                        nonce_store=nonce_store,
-                    )
+                    try:
+                        accepted, reason = process_event(
+                            line,
+                            config=config,
+                            nonce_store=nonce_store,
+                        )
+                    # Remote input must never terminate the listener; this
+                    # broad boundary is intentional and logged per event.
+                    except Exception as e:  # noqa: BLE001
+                        log_syslog(
+                            "remote-listener",
+                            f"ERROR: Event processing failed ({type(e).__name__}: {e}); "
+                            "continuing.",
+                        )
+                        continue
                     if accepted:
                         log_syslog("remote-listener", f"ACCEPTED: {reason}")
                         trigger_upgrade_runner()

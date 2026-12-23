@@ -1,7 +1,9 @@
+# Template: deploy.sh replaces OnCalendar= using the active maintenance window.
 [Unit]
-Description=Trigger Conditional Reboot Pipeline (In-Window Retries)
+Description=Trigger Conditional Reboot Pipeline (Configured Maintenance Window)
 
 [Timer]
+# Default template slots for 02:00-05:00; rendered output may differ.
 OnCalendar=*-*-* 02,03,04:00,15,30,45:00
 RandomizedDelaySec=300
 Persistent=true

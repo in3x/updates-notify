@@ -331,7 +331,7 @@ Restart it only when:
 sudo systemctl restart remote-update-listener.service
 ```
 
-### 2. Services That Never Need Restarts (Oneshot Tasks)
+### 2. One-Shot Services and Fresh Configuration
 
 * `conditional-reboot.service`
 * `check-updates.service`
@@ -339,26 +339,43 @@ sudo systemctl restart remote-update-listener.service
 * `post-boot-notify.service`
 * `failure-notification@.service`
 
-These services do not run in the background. Systemd starts them fresh whenever their scheduled timer triggers, and they exit upon completion. Any changes to maintenance windows, blocked processes, or Healthchecks URLs in `99-local.conf` are automatically read from disk on the next scheduled run.
+These services do not run in the background. Systemd starts them fresh whenever their scheduled timer triggers, and they exit upon completion. Changes to blocked processes, reboot delay, and Healthchecks URLs in `99-local.conf` are validated and read from disk on the next run. Maintenance-window values are also read fresh, but changing the window requires a new timer rendering as described below.
 
-### 3. Reloading Timers (`*.timer`)
+### 3. Rendering and Reloading Timers (`*.timer`)
 
-Timers only need to be reloaded if you modify their execution schedule inside the `/etc/systemd/system/*.timer` file itself (e.g. changing `OnCalendar=*-*-* 02,03,04:00,15,30,45:00`):
+[`deploy.sh`](#deploysh) renders `OnCalendar=` entries from the active maintenance window using [`units/conditional-reboot.timer`](#unitsconditional-reboottimer) as its template, installs the result, and restarts `conditional-reboot.timer`. After changing `MAINTENANCE_WINDOW_START` or `MAINTENANCE_WINDOW_END`, rerun:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl restart conditional-reboot.timer
+sudo ./deploy.sh <group>
 ```
+
+Windows may cross midnight. The start is inclusive and the end is exclusive. Evaluations occur at 15-minute slots inside the window; a window containing no such slot is rejected rather than silently skipping reboots.
 
 ### Quick Reference Checklist
 
 | Action Taken | Restart Required? | Command |
 | :--- | :--- | :--- |
-| **Edited maintenance windows / blocked processes in `99-local.conf`** | ❌ **No** | Nothing (read fresh on next run). |
+| **Edited blocked processes, reboot delay, or Healthchecks URL in `99-local.conf`** | ❌ **No** | Nothing (validated and read fresh on next run). |
+| **Edited maintenance-window start/end in `99-local.conf`** | ✅ **Timer rendering required** | `sudo ./deploy.sh <group>` |
 | **Rotated `FLEET_SECRET` or changed `NTFY_CONTROL_TOPIC`** | ✅ **Yes** | `sudo systemctl restart remote-update-listener.service` |
 | **Edited scripts (`conditional-reboot.sh`, `check-updates.sh`)** | ❌ **No** | Nothing (read fresh on next run). |
 | **Updated `updates-notify.pyz` or `remote-update-listener.sh`** | ✅ **Yes** | `sudo systemctl restart remote-update-listener.service` |
 | **Ran `updates-notify topic --rotate-secret`** | ✅ **Handled** | The script prompts and restarts it automatically. |
-| **Ran `sudo ./deploy.sh <group>`** | ✅ **Handled** | `deploy.sh` automatically reloads daemon and restarts the listener. |
-| **Changed timer schedule (`.timer`)** | ✅ **Yes** | `sudo systemctl daemon-reload && sudo systemctl restart <name>.timer` |
-| **Changed timer schedule (`.timer`)** | ✅ **Yes** | `sudo systemctl daemon-reload && sudo systemctl restart <name>.timer` |
+| **Ran `sudo ./deploy.sh <group>`** | ✅ **Handled** | [`deploy.sh`](#deploysh) reloads systemd, renders the timer, and restarts the listener. |
+| **Changed the timer template** | ✅ **Yes** | `sudo ./deploy.sh <group>` |
+
+### Command / CLI Reference
+
+Commands use `/etc/conditional-reboot.conf.d/99-local.conf` by default. `--config <path>` selects another file. Root is required when reading that root-only file or changing system state.
+
+| Command | Purpose and side effects | Privileges and example |
+| :--- | :--- | :--- |
+| `updates-notify listen [--config <path>] [--no-enforce-perms]` | Runs the persistent NTFY listener; verified commands may start the upgrade runner. | Normally root: `sudo updates-notify listen` |
+| `updates-notify notify --channel <channel> --title <title> --message <text> [--priority <priority>] [--actions <actions> \| --apply-action] [--config <path>]` | Sends a notification. `--apply-action` builds the signed, authenticated action in memory without printing its token. | Root for the default config: `sudo updates-notify notify --apply-action --channel control --title "Updates" --message "Pending"` |
+| `updates-notify hc [status] [--config <path>]` | Pings Healthchecks; logs only a redacted destination. | Root for the default config: `sudo updates-notify hc fail` |
+| `updates-notify action-btn [--include-token] [--config <path>]` | Prints a redacted action by default. `--include-token` deliberately exposes the bearer token on stdout for interactive use only. | `updates-notify action-btn --config <path>`; avoid `--include-token` in automation |
+| `updates-notify export-reboot-config [--config <path>]` | Validates reboot settings and prints safely quoted Bash assignments; does not modify files. | `sudo updates-notify export-reboot-config` |
+| `updates-notify reboot-timer --template <path> [--config <path>]` | Prints a timer rendered for the active window; does not install it. [`deploy.sh`](#deploysh) performs installation and restart. | `sudo updates-notify reboot-timer --template ./units/conditional-reboot.timer > /tmp/conditional-reboot.timer` |
+| `updates-notify set --config <path> <key> <value>` | Atomically writes a 0600 config value; rejects double quotes, backslashes, and newlines before mutation. | `sudo updates-notify set --config /etc/conditional-reboot.conf.d/99-local.conf REBOOT_DELAY_MINUTES 9` |
+| `updates-notify topic <group> <user> [output]` | Generates or updates a site profile without printing secret prefixes. | `updates-notify topic <group> <user> <output-path>` |
+| `updates-notify topic --rotate-secret \| --rotate-emergency <group> [config]` | Rotates fleet secrets and atomically updates config; emergency mode also purges nonces. | Normally root: `sudo updates-notify topic --rotate-secret <group>` |
