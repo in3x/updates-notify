@@ -14,6 +14,7 @@ from updates_notify.crypto import NonceStore
 from updates_notify.storage import atomic_write
 
 ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
+NTFY_USER_PATTERN = re.compile(r"^[-_.+@a-zA-Z0-9]+$")
 
 
 def validate_identifier(val: str, field_name: str) -> None:
@@ -22,6 +23,15 @@ def validate_identifier(val: str, field_name: str) -> None:
     if not ID_PATTERN.match(val):
         raise ValueError(
             f"Invalid {field_name} '{val}'. Use only letters, numbers, dots, hyphens, and underscores."
+        )
+
+
+def validate_username(user: str) -> None:
+    if not user:
+        raise ValueError("NTFY username cannot be empty.")
+    if not NTFY_USER_PATTERN.match(user):
+        raise ValueError(
+            f"Invalid NTFY username '{user}'. Use only letters, numbers, dots, hyphens, underscores, pluses, and @."
         )
 
 
@@ -140,7 +150,7 @@ def generate_or_update_topic(
 ) -> Path:
     """Generate or update site configuration strictly preserving existing secrets and topics."""
     validate_group_name(group)
-    validate_identifier(user, "NTFY username")
+    validate_username(user)
 
     if output_path is not None:
         target = Path(output_path)

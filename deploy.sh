@@ -40,6 +40,10 @@ create_new_group_interactive() {
             echo "A valid NTFY username is required to enforce access control."
             continue
         fi
+        if [[ ! "${new_user}" =~ ^[-_.+@a-zA-Z0-9]+$ ]]; then
+            echo "Invalid username '${new_user}'. Use only letters, numbers, dots, hyphens, underscores, pluses, and @."
+            continue
+        fi
         break
     done
 

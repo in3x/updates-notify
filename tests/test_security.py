@@ -356,6 +356,26 @@ class TestFailClosedACL(unittest.TestCase):
         )
         self.assertTrue(accepted, f"Authorized publisher was rejected: {reason}")
 
+    def test_authorized_email_username_accepted(self):
+        """Events with email-format publisher username must be processed."""
+        email_config = dict(self.config)
+        email_config["NTFY_VALID_USER"] = "eric@in3x.io"
+        ts = int(time.time())
+        payload = create_signed_payload(self.secret, self.host, ts, "seed_email")
+        event = {
+            "event": "message",
+            "username": "eric@in3x.io",
+            "message": payload,
+        }
+
+        accepted, reason = process_event(
+            event,
+            email_config,
+            my_hostname=self.host,
+            nonce_store=self.nonce_store,
+        )
+        self.assertTrue(accepted, f"Email publisher was rejected: {reason}")
+
 
 class TestUnsignedRejection(unittest.TestCase):
     def setUp(self):
@@ -474,6 +494,67 @@ class TestTopicManagerLifecycle(unittest.TestCase):
             self.nonce_store.is_consumed("nonce1"),
             "Emergency rotation must purge nonces!",
         )
+
+    def test_validate_username_accepts_valid_ntfy_usernames(self):
+        """NTFY allows letters, digits, dots, hyphens, underscores, pluses, and @."""
+        from updates_notify.topic_manager import validate_username
+
+        valid_usernames = [
+            "eric@in3x.io",
+            "user+tag@domain.com",
+            "operator",
+            "user.name",
+            "user-name",
+            "user_name",
+            "user+alerts",
+            "12345",
+            "a.b-c_d+e@f.org",
+        ]
+        for username in valid_usernames:
+            with self.subTest(username=username):
+                try:
+                    validate_username(username)
+                except ValueError as e:
+                    self.fail(f"Valid username '{username}' was rejected: {e}")
+
+    def test_validate_username_rejects_invalid_usernames(self):
+        """Invalid characters and empty usernames must be rejected."""
+        from updates_notify.topic_manager import validate_username
+
+        invalid_usernames = [
+            "",
+            "user name",
+            "user;cmd",
+            "user\nname",
+            'user"quote',
+            "user\\slash",
+            "user/slash",
+            "user*wildcard",
+            "user$var",
+            "user#hash",
+            "user!bang",
+        ]
+        for username in invalid_usernames:
+            with (
+                self.subTest(username=username),
+                self.assertRaises(ValueError),
+            ):
+                validate_username(username)
+
+    def test_generate_topic_with_email_username(self):
+        """Topic generation must accept and correctly store email-format usernames."""
+        conf_file = Path(self.test_dir) / "site-conf" / "emailgroup" / "99-local.conf"
+
+        generate_or_update_topic("emailgroup", "eric@in3x.io", output_path=conf_file)
+        self.assertTrue(conf_file.is_file())
+        st = conf_file.stat()
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o600)
+
+        content = conf_file.read_text(encoding="utf-8")
+        self.assertIn('NTFY_VALID_USER="eric@in3x.io"', content)
+
+        loaded = load_config(conf_file, enforce_perms=False)
+        self.assertEqual(loaded["NTFY_VALID_USER"], "eric@in3x.io")
 
 
 if __name__ == "__main__":
