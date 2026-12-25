@@ -105,29 +105,57 @@ def build_parser() -> argparse.ArgumentParser:
     parser_topic = subparsers.add_parser(
         "topic",
         help="Generate or rotate NTFY topics and cryptographic fleet secrets",
+        description=(
+            "Generate unique 3-channel NTFY topics and cryptographic fleet secrets,\n"
+            "or rotate secrets for an existing configuration.\n\n"
+            "Usage Modes:\n"
+            "  1. Generate new topics & site config (user is REQUIRED):\n"
+            "     updates-notify topic <group> <user> [output]\n"
+            "     generate-topic.sh <group> <user> [output]\n\n"
+            "  2. Routine secret rotation (24-hour grace window):\n"
+            "     updates-notify topic --rotate-secret <group> [config]\n"
+            "     generate-topic.sh --rotate-secret <group> [config]\n\n"
+            "  3. Emergency secret rotation (immediate revocation & nonce store purge):\n"
+            "     updates-notify topic --rotate-emergency <group> [config]\n"
+            "     generate-topic.sh --rotate-emergency <group> [config]"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        usage=(
+            "%(prog)s <group> <user> [output]\n"
+            "       %(prog)s (--rotate-secret | --rotate-emergency) <group> [config]"
+        ),
     )
-    parser_topic.add_argument(
+    rotate_group = parser_topic.add_mutually_exclusive_group()
+    rotate_group.add_argument(
         "--rotate-secret",
         action="store_true",
         help="Perform routine secret rotation (24h grace window)",
     )
-    parser_topic.add_argument(
+    rotate_group.add_argument(
         "--rotate-emergency",
         action="store_true",
         help="Perform emergency secret rotation (immediate revocation & nonce purge)",
     )
-    parser_topic.add_argument("arg1", help="System group name")
     parser_topic.add_argument(
-        "arg2",
-        nargs="?",
-        default=None,
-        help="NTFY valid user (for generate) or config file path (for rotate)",
+        "group",
+        help="System group name (alphanumeric and hyphens, e.g. 'homelab', 'in3x-test')",
     )
     parser_topic.add_argument(
-        "arg3",
+        "user_or_config",
         nargs="?",
         default=None,
-        help="Output configuration file path",
+        metavar="user | config",
+        help=(
+            "NTFY publisher username (REQUIRED for generate mode; e.g. 'eric@in3x.io') "
+            "OR path to 99-local.conf (OPTIONAL for --rotate modes)"
+        ),
+    )
+    parser_topic.add_argument(
+        "output",
+        nargs="?",
+        default=None,
+        metavar="output",
+        help="Output configuration file path (OPTIONAL for generate mode, defaults to site-conf/<group>/99-local.conf)",
     )
 
     # Subcommand: set (safe config key writer, no sed metacharacter injection)
@@ -252,9 +280,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.subcommand == "topic":
+        group = args.group
         if args.rotate_emergency or args.rotate_secret:
-            group = args.arg1
-            config_file = args.arg2
+            config_file = args.user_or_config
             rotate_secret(
                 group,
                 config_file=config_file,
@@ -262,15 +290,18 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         else:
-            group = args.arg1
-            user = args.arg2
+            user = args.user_or_config
             if not user:
                 print(
-                    "Error: NTFY valid user is required. Usage: updates-notify topic <group> <user> [output]",
+                    "Error: NTFY valid user is required when generating topics.\n"
+                    "Usage:\n"
+                    "  Generate: updates-notify topic <group> <user> [output]\n"
+                    "  Rotate:   updates-notify topic (--rotate-secret | --rotate-emergency) <group> [config]\n"
+                    f"Example:  updates-notify topic {group} eric@in3x.io",
                     file=sys.stderr,
                 )
                 return 1
-            output = args.arg3
+            output = args.output
             generate_or_update_topic(group, user, output_path=output)
             return 0
 

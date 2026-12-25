@@ -270,3 +270,22 @@ Each managed node reports periodic heartbeats to its own private Healthchecks.io
 - **Alert Routing Target**: In your Healthchecks.io dashboard, configure the NTFY alert integration to target your **`NTFY_ALERTS_TOPIC`** using your Bearer authentication token.
 - **Dead Man's Switch**: If a node experiences a hard crash, power cut, or complete network disconnection, it cannot send an alert itself. Healthchecks detects the missing heartbeat and sends a down event directly to `NTFY_ALERTS_TOPIC`.
 - **Alert Quietness**: Because Healthchecks only alerts on state transitions (`UP` $\rightarrow$ `DOWN` and `DOWN` $\rightarrow$ `UP`), it alerts you immediately during an outage without spamming the alerts channel.
+
+---
+
+## 12. Adversarial Test Toolkit & Distribution Isolation
+
+The repository includes a dedicated negative security testing and stress-testing toolkit ([`tests/test_adversarial.py`](../tests/test_adversarial.py)) designed to rigorously audit boundary conditions, verify fail-closed cryptographic guarantees, and perform concurrency fuzzing.
+
+### Target Isolation
+- **Execution Boundary**: Adversarial stress and wire testing is strictly scoped to private, designated staging environments (`<working-vm-host>`, e.g., private node `192.168.21.200`) and loopback interfaces.
+- **Zero Production Interaction**: The adversarial runner interacts only with dedicated test daemons (`~/.local/share/ntfy-config/test-instance`) on private test ports (`2586`) and never targets production infrastructure.
+
+### Distribution Isolation Strategy (Preserving Without Public Exposure)
+To prevent adversarial fuzzing routines from being bundled into client distributions while preserving them for regression testing:
+1. **Build Artifact Purity**:
+   [`runners/build-zipapp.sh`](../runners/build-zipapp.sh) bundles exclusively `src/updates_notify/` into `/opt/updates-notify/libexec/updates-notify.pyz`. Testing assets (`tests/`) and administrative tooling (`admin/`) are never included in production binaries or system installations.
+2. **Release Archive Exclusion**:
+   [`.gitattributes`](../.gitattributes) marks `tests/test_adversarial.py export-ignore`, automatically omitting the adversarial harness from `git archive` exports, GitHub source tarballs, and packaging pipelines.
+3. **Internal VCS Tracking**:
+   The suite remains tracked within the canonical WSL development repository and synchronized to internal test hosts (`target`) via Jujutsu and SSH, ensuring zero risk of losing test coverage while safeguarding public distribution channels.

@@ -1,0 +1,2 @@
+# Distribution exclusions for release tarballs (git archive)
+tests/test_adversarial.py export-ignore

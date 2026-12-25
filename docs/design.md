@@ -30,7 +30,7 @@ updates-notify/
 │       └── cli.py             # Unified CLI entrypoint (listen, notify, hc, action-btn, topic, --version)
 │
 ├── admin/
-│   └── ntfy-test.py           # Unprivileged local NTFY test daemon manager (~/.local, loopback port 2586)
+│   └── ntfy-test.py           # Test manager integrating with ntfy-config (~/.local, loopback port 2586)
 │
 ├── deploy.sh                  # Root installer (builds zipapp to /opt, installs runners, creates symlinks)
 ├── conf/                      # Upstream canonical configuration templates (99-local.conf.example)
@@ -38,7 +38,7 @@ updates-notify/
 ├── units/                     # Canonical systemd service and timer definitions
 ├── apt/apt.conf.d/            # Debian/Ubuntu package manager local overrides
 ├── dnf/                       # RHEL/CentOS package manager local overrides
-├── tests/                     # Automated security & regression test suite (test_security.py)
+├── tests/                     # Security, wire integration, and adversarial regression suites
 ├── docs/anti-patterns.md      # Summary of evaluated and rejected architectural anti-patterns
 └── docs/future-problems.md    # Operational backlog on session disambiguation and bypass models
 

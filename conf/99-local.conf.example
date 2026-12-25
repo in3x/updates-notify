@@ -37,3 +37,7 @@ MAINTENANCE_WINDOW_START="02:00"
 MAINTENANCE_WINDOW_END="05:00"
 REBOOT_DELAY_MINUTES="5"
 BLOCKED_PROCESSES=("apt" "apt-get" "dpkg" "unattended-upgrade" "dnf" "yum" "rpm" "check-updates" "backup_job" "db_migration" "rsync")
+
+# Optional: Path overrides for custom runners or unprivileged test environments
+# APPLY_UPDATES_RUNNER="/usr/local/bin/apply-all-updates.sh"
+# NONCE_STORE_PATH="/var/lib/updates-notify/consumed_nonces.json"
