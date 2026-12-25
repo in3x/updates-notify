@@ -56,7 +56,7 @@ updates-notify/
 
 ### Architectural Tier 3: Management & Developer Testing Layer (`admin/` — Python 3.9+ Stdlib)
 - **Primary Domain**: Workstation test isolation, local daemon management, and integration test infrastructure.
-- **Role**: Operates strictly unprivileged inside `~/.local/`, downloading verified `ntfy` releases into `~/.local/bin/ntfy`, launching loopback test daemons on `127.0.0.1:2586` with dedicated SQLite storage (`~/.local/share/updates-notify/test-ntfy/`), provisioning test identities (`eric@in3x.io`), and providing clean setup/shutdown/destroy workflows.
+- **Role**: Operates strictly unprivileged inside `~/.local/`, integrating directly with `ntfy-config` (`admin/ntfy-manager.py`) in `--test` mode. Launches loopback test daemons on `127.0.0.1:2586`, provisions test identities (`eric@in3x.io`), generates dedicated `updates-notify` test configurations (`~/.local/share/updates-notify/test-config/99-local.conf`, mode `0600`), and drives automated end-to-end integration tests (`tests/test_end_to_end.py`).
 - **Separation**: Decoupled from production server configuration (`ntfy-config`), ensuring client testing requires no root access or system modifications.
 
 ---

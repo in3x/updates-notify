@@ -40,6 +40,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "db_migration",
         "rsync",
     ],
+    "APPLY_UPDATES_RUNNER": "/usr/local/bin/apply-all-updates.sh",
+    "NONCE_STORE_PATH": "",
 }
 
 

@@ -48,7 +48,7 @@ updates-notify/
 │       └── cli.py             # Unified CLI (listen, notify, hc, action-btn, topic)
 │
 ├── admin/
-│   └── ntfy-test.py           # Unprivileged local NTFY test server manager (~/.local)
+│   └── ntfy-test.py           # Test manager integrating with ntfy-config (~/.local)
 │
 ├── deploy.sh                  # Installer: builds zipapp to /opt, symlinks into /usr/local/bin
 └── units/                     # Systemd services & timers targeting /usr/local/bin symlinks
@@ -66,7 +66,7 @@ updates-notify/
 
 ### 3. `admin/` — Development & Local Test Infrastructure (Python 3.9+ Pure Stdlib)
 - **Role**: Developer workstation isolation, loopback daemon management, and integration test infrastructure.
-- **Why Standalone**: Runs unprivileged inside `~/.local/`, downloading verified `ntfy` releases into `~/.local/bin/ntfy`, managing loopback daemons (`127.0.0.1:2586`) with dedicated storage (`~/.local/share/updates-notify/test-ntfy/`), provisioning test identities (`eric@in3x.io`), and providing clean setup/shutdown/destroy workflows without requiring root or modifying the host OS.
+- **Integration with `ntfy-config`**: Consumes `ntfy-config`'s `admin/ntfy-manager.py` strictly in test mode (`--test`) to manage isolated loopback daemons (`127.0.0.1:2586`), provision test identities (`eric@in3x.io`), generate dedicated `updates-notify` test configurations (`~/.local/share/updates-notify/test-config/99-local.conf`, `0600`), and drive end-to-end integration tests.
 - **Production Decoupling**: Production NTFY servers are managed by the standalone `ntfy-config` repository via system packages and systemd; `updates-notify` uses `admin/` solely for local integration testing.
 
 ---
@@ -387,9 +387,27 @@ Commands use `/etc/conditional-reboot.conf.d/99-local.conf` by default. `--confi
 | `updates-notify set --config <path> <key> <value>` | Atomically writes a 0600 config value; rejects double quotes, backslashes, and newlines before mutation. | `sudo updates-notify set --config /etc/conditional-reboot.conf.d/99-local.conf REBOOT_DELAY_MINUTES 9` |
 | `updates-notify topic <group> <user> [output]` | Generates or updates a site profile without printing secret prefixes. | `updates-notify topic <group> <user> <output-path>` |
 | `updates-notify topic --rotate-secret \| --rotate-emergency <group> [config]` | Rotates fleet secrets and atomically updates config; emergency mode also purges nonces. | Normally root: `sudo updates-notify topic --rotate-secret <group>` |
-| [`./admin/ntfy-test.py`](#adminntfy-testpy) `install [-v <tag>] [-f]` | Downloads official `ntfy` release archive from GitHub, verifies SHA-256 against `checksums.txt`, and installs to `~/.local/bin/ntfy`. | User space: `./admin/ntfy-test.py install` |
-| [`./admin/ntfy-test.py`](#adminntfy-testpy) `setup [-p <port>]` | Configures loopback test instance, spawns background daemon, verifies health, and provisions test user `eric@in3x.io`. | User space: `./admin/ntfy-test.py setup` |
-| [`./admin/ntfy-test.py`](#adminntfy-testpy) `shutdown` | Gracefully stops the running local test daemon via PID file. | User space: `./admin/ntfy-test.py shutdown` |
-| [`./admin/ntfy-test.py`](#adminntfy-testpy) `status [-p <port>]` | Reports binary installation version, daemon running state, PID, and `/v1/health` status. | User space: `./admin/ntfy-test.py status` |
-| [`./admin/ntfy-test.py`](#adminntfy-testpy) `config` | Performs additive configuration check between local `server.yml` and upstream template, reporting deprecation warnings. | User space: `./admin/ntfy-test.py config` |
-| [`./admin/ntfy-test.py`](#adminntfy-testpy) `destroy [--all]` | Stops daemon and cleans binaries and runtime data; `--all` also removes local configuration files. | User space: `./admin/ntfy-test.py destroy` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `install [-v <tag>] [-f]` | Installs standalone `ntfy` binary via `ntfy-config` to `~/.local/bin/ntfy`. | User space: `./admin/ntfy-test.py install` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `setup [-p <port>] [--json]` | Configures loopback test instance via `ntfy-config`, spawns daemon, verifies health, and writes `updates-notify` test config (`99-local.conf` mode 0600) and `test.env`. | User space: `./admin/ntfy-test.py setup` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `shutdown` | Gracefully stops the running local test daemon. | User space: `./admin/ntfy-test.py shutdown` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `status [-p <port>]` | Reports binary installation, daemon running state, PID, `/v1/health`, and `updates-notify` test config status. | User space: `./admin/ntfy-test.py status` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `config` | Performs additive configuration check between local `server.yml` and upstream template via `ntfy-config`. | User space: `./admin/ntfy-test.py config` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `destroy [--all]` | Stops daemon and cleans binaries and runtime data; `--all` also removes local configuration files and test environment. | User space: `./admin/ntfy-test.py destroy` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `test [-v] [-p <port>]` | Executes the full end-to-end integration test suite (`tests/test_end_to_end.py`) against the local NTFY test daemon (auto-starts daemon if stopped). | User space: `./admin/ntfy-test.py test` |
+
+## Validation & Testing
+
+```bash
+# 1. Python Linting & Formatting
+/home/eric/.local/bin/ruff check src admin tests
+/home/eric/.local/bin/ruff format --check src admin tests
+
+# 2. Complete Unit & End-to-End Test Suite
+python3 -m unittest discover -s tests -v
+
+# 3. Direct End-to-End Test Execution via ntfy-test
+./admin/ntfy-test.py test -v
+
+# 4. Build Standalone Zipapp
+./runners/build-zipapp.sh
+```

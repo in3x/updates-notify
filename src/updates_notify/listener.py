@@ -147,6 +147,10 @@ def trigger_upgrade_runner(
 def run_listener(
     config_path: str | None = None,
     enforce_perms: bool | None = None,
+    runner_path: str | None = None,
+    stop_event: threading.Event | None = None,
+    max_events: int | None = None,
+    stream_timeout: float = 60.0,
 ) -> None:
     """Run persistent NTFY JSON event stream listener daemon."""
     config = load_config(config_path, enforce_perms=enforce_perms)
@@ -164,6 +168,10 @@ def run_listener(
     except (TypeError, ValueError) as e:
         log_syslog("remote-listener", f"Invalid listener configuration: {e}")
         return
+
+    effective_runner = runner_path or str(
+        config.get("APPLY_UPDATES_RUNNER") or "/usr/local/bin/apply-all-updates.sh"
+    )
 
     log_syslog(
         "remote-listener",
@@ -192,10 +200,15 @@ def run_listener(
             "WARNING: NTFY_TOKEN is the shipped placeholder; Authorization is disabled.",
         )
 
-    nonce_store = NonceStore()
+    nonce_path = config.get("NONCE_STORE_PATH")
+    nonce_store = NonceStore(path=str(nonce_path)) if nonce_path else NonceStore()
     backoff_delay = 2
+    events_count = 0
 
     while True:
+        if stop_event and stop_event.is_set():
+            break
+
         headers = {}
         if token and token != "your-token-here":
             headers["Authorization"] = f"Bearer {token}"
@@ -204,11 +217,14 @@ def run_listener(
         log_syslog("remote-listener", f"Connecting to event stream: {stream_url}")
 
         try:
-            with urllib.request.urlopen(req, timeout=60) as response:
+            with urllib.request.urlopen(req, timeout=stream_timeout) as response:
                 log_syslog("remote-listener", "Connected to event stream successfully.")
                 backoff_delay = 2
 
                 for raw_line in response:
+                    if stop_event and stop_event.is_set():
+                        return
+
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line:
                         continue
@@ -228,23 +244,42 @@ def run_listener(
                             "continuing.",
                         )
                         continue
+
+                    events_count += 1
                     if accepted:
                         log_syslog("remote-listener", f"ACCEPTED: {reason}")
-                        trigger_upgrade_runner()
+                        if (
+                            effective_runner
+                            and effective_runner
+                            != "/usr/local/bin/apply-all-updates.sh"
+                        ):
+                            trigger_upgrade_runner(script_path=effective_runner)
+                        else:
+                            trigger_upgrade_runner()
                     else:
                         if "SECURITY VIOLATION" in reason:
                             log_syslog("remote-listener", reason)
 
+                    if max_events is not None and events_count >= max_events:
+                        return
+
         except (TimeoutError, urllib.error.URLError, ConnectionResetError) as e:
+            if stop_event and stop_event.is_set():
+                break
             log_syslog(
                 "remote-listener",
                 f"Stream disconnected ({e}). Reconnecting in {backoff_delay}s...",
             )
         except OSError as e:
+            if stop_event and stop_event.is_set():
+                break
             log_syslog(
                 "remote-listener",
                 f"Unexpected listener exception ({e}). Reconnecting in {backoff_delay}s...",
             )
+
+        if stop_event and stop_event.is_set():
+            break
 
         time.sleep(backoff_delay)
         backoff_delay = min(backoff_delay * 2, 60)
