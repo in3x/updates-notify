@@ -29,6 +29,9 @@ updates-notify/
 │       ├── topic_manager.py   # Structured topic and fleet secret lifecycle manager (atomic config updates)
 │       └── cli.py             # Unified CLI entrypoint (listen, notify, hc, action-btn, topic, --version)
 │
+├── admin/
+│   └── ntfy-test.py           # Unprivileged local NTFY test daemon manager (~/.local, loopback port 2586)
+│
 ├── deploy.sh                  # Root installer (builds zipapp to /opt, installs runners, creates symlinks)
 ├── conf/                      # Upstream canonical configuration templates (99-local.conf.example)
 ├── site-conf/                 # Concrete site profiles per environment (excluded from Git)
@@ -50,6 +53,11 @@ updates-notify/
 - **Primary Domain**: High-level state management, security boundaries, cryptography, and network streaming.
 - **Why Python Standard Library**: Stateful HTTP streaming, constant-time cryptographic verification (`hmac.compare_digest`), persistent atomic JSON stores (`/var/lib/updates-notify/consumed_nonces.json`), and safe inert config parsing without `source` or `eval` are robust and secure in Python. Requiring zero third-party `pip` packages ensures complete independence from external package registries.
 - **Deployment**: Compiled by `runners/build-zipapp.sh` into a standalone zipapp executable at `/opt/updates-notify/libexec/updates-notify.pyz` and symlinked to `/usr/local/bin/updates-notify`.
+
+### Architectural Tier 3: Management & Developer Testing Layer (`admin/` — Python 3.9+ Stdlib)
+- **Primary Domain**: Workstation test isolation, local daemon management, and integration test infrastructure.
+- **Role**: Operates strictly unprivileged inside `~/.local/`, downloading verified `ntfy` releases into `~/.local/bin/ntfy`, launching loopback test daemons on `127.0.0.1:2586` with dedicated SQLite storage (`~/.local/share/updates-notify/test-ntfy/`), provisioning test identities (`eric@in3x.io`), and providing clean setup/shutdown/destroy workflows.
+- **Separation**: Decoupled from production server configuration (`ntfy-config`), ensuring client testing requires no root access or system modifications.
 
 ---
 

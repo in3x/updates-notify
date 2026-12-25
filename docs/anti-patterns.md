@@ -103,3 +103,60 @@ Use forward slashes in topic names to represent nested subtopics under a group n
 ### The Better Solution
 **Prefix-Based Flat Topics (`<16_hex>-<group>-<subtopic>`):**
 Use hyphens to separate the random hex prefix, system group name, and subtopic suffix (`-alerts`, `-reboot`, `-control`). Validate at generation and migration time that the total length never exceeds 64 characters (`validate_topic_name`).
+
+---
+
+## 5. Restricting Third-Party Authentication Usernames to Hostname/Identifier Regexes
+
+### The Proposal
+Reuse the generic identifier regular expression (`^[a-zA-Z0-9._-]+$`) used for system group names and config keys to validate publisher usernames (`NTFY_VALID_USER`).
+
+### Why It Sounded Good
+- Code reuse: avoids defining multiple validation functions or regex patterns.
+- Keeps names alphanumeric and clean.
+
+### Why It's Actually a Bad Idea
+- **Upstream Identity Mismatch**: Third-party authentication systems frequently allow email addresses or special identifier characters as usernames. In NTFY, upstream defines `allowedUsernameRegex = ^[-_.+@a-zA-Z0-9]+$`. An operator registering on an NTFY server with `user@domain.com` or `user+tag@domain.com` is legitimately authenticated by the server with that exact username.
+- **False Rejections**: Conflating internal variable/topic naming constraints with external identity formats causes spurious deployment failures during interactive setup (`deploy.sh`), preventing authenticated operators from completing installation.
+
+### The Better Solution
+**Domain-Specific Identity Validators (`validate_username` vs `validate_identifier`):**
+Separate internal namespace validation (`validate_group_name`, `validate_identifier`) from external platform identity validation (`validate_username`), matching the exact regex used by the upstream service (`^[-_.+@a-zA-Z0-9]+$`).
+
+---
+
+## 6. Embedding Full Server Packaging into Client Pipelines
+
+### The Proposal
+Embed complete server installation, APT `.deb` package configuration, and systemd service management directly into client consumer repositories like `updates-notify`.
+
+### Why It Sounded Good
+- "One repo does everything": developers can set up the server and client from a single codebase.
+
+### Why It's Actually a Bad Idea
+- **Violates Separation of Concerns**: `updates-notify` is an operational client and notification dispatcher. Bundling server packaging clutters the client codebase with unrelated server dependencies, APT repositories, and system service units.
+- **Requires Root Privileges for Development/Testing**: Full server packaging requires `sudo` / `root` to install system packages and open ports, complicating local development and CI testing.
+- **Code Duplication Across Fleets**: Every tool in a fleet needing an NTFY server would end up reinventing or copying the server installer.
+
+### The Better Solution
+**Dedicated Appliance Repository + Unprivileged Local Test Daemon:**
+1. A dedicated repository (`ntfy-config`) owns production server packaging (`deploy.sh`), APT repositories, systemd units, and two-stage site profiles (`site-conf/<site>/server.yml`).
+2. Client repositories maintain only a lightweight, unprivileged test manager (`admin/ntfy-test.py`) that operates strictly inside `~/.local` on a loopback port, avoiding any system modifications.
+
+---
+
+## 7. Implicit Operating Modes on Multi-Context Tools
+
+### The Proposal
+Allow management tools that operate in multiple contexts (e.g. production system mode vs. local test mode) to implicitly infer or default their mode based on whether the script runs as root or whether `/etc` exists.
+
+### Why It Sounded Good
+- Saves typing a flag like `--system` or `--test`.
+
+### Why It's Actually a Bad Idea
+- **Accidental State Mutation**: An operator intending to test locally could accidentally mutate production system configuration or trigger production systemd service restarts if the tool guesses "system mode".
+- **Cryptic Permission Failures**: An unprivileged run that guesses system mode fails with `Permission denied` when it should have operated cleanly in `~/.local`.
+
+### The Better Solution
+**Mandatory, Mutually Exclusive Mode Flags:**
+Require an explicit `--system` or `--test` flag on all operational commands with no implicit fallback. Each mode resolves its own sensible default paths (e.g. `/etc/ntfy/server.yml` for system, `~/.local/share/.../server.yml` for test), ensuring deterministic, zero-magic execution.

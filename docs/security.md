@@ -165,6 +165,7 @@ To prevent the control payload from producing noise or waking your phone:
 `remote-update-listener.sh` connects to the structured NTFY JSON event stream (`/json`) rather than raw text:
 - In the JSON stream, NTFY supplies the authenticated account name in the `"username"` field.
 - **Mandatory Username Enforcement**: Topic generation (`generate-topic.sh`) requires a valid `ntfy-valid-user` username upfront to prevent unauthorized namespace squatting.
+- **Username Syntax Matching Upstream NTFY**: Username validation strictly follows upstream NTFY's regex (`^[-_.+@a-zA-Z0-9]+$`), supporting email addresses (`eric@in3x.io`), tagged emails (`user+tag@domain.com`), and standard alphanumeric/dot/hyphen/underscore usernames while rejecting whitespace, quotes, and shell metacharacters.
 - If `NTFY_VALID_USER` contains a real username in `/etc/conditional-reboot.conf.d/99-local.conf`, the listener drops any message published by unauthorized accounts and audits the security violation. An unset value or the shipped placeholder logs a loud warning that publisher ACL is disabled; mandatory HMAC verification remains active either way. A placeholder `NTFY_TOKEN` likewise logs that the Authorization header is disabled:
   ```bash
   if [[ -n "${EXPECTED_USER}" && -n "${sender_user}" && "${sender_user}" != "${EXPECTED_USER}" ]]; then
@@ -179,10 +180,11 @@ To prevent the control payload from producing noise or waking your phone:
 
 The remote listener is strictly bounded against code injection:
 - The incoming payload is **never** evaluated with `eval`, passed to `bash -c`, or parsed inside dynamic subshells.
-- The payload is parsed using anchored regular expressions:
-  ```bash
-  ^apply_updates:([^:]+):([0-9]+):([a-fA-F0-9]+)$
+- The payload is parsed using anchored regular expressions matching the canonical 5-field HMAC format:
+  ```text
+  ^apply_updates:([^:]+):([0-9]+):([a-zA-Z0-9._-]+):([a-fA-F0-9]{64})$
   ```
+  representing `apply_updates:<hostname>:<timestamp>:<nonce>:<signature>`.
 - The execution path is hardcoded directly to the local root executable:
   ```text
   /usr/local/bin/apply-all-updates.sh

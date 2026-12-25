@@ -47,6 +47,9 @@ updates-notify/
 │       ├── topic_manager.py   # Structured topic generation & secret rotation
 │       └── cli.py             # Unified CLI (listen, notify, hc, action-btn, topic)
 │
+├── admin/
+│   └── ntfy-test.py           # Unprivileged local NTFY test server manager (~/.local)
+│
 ├── deploy.sh                  # Installer: builds zipapp to /opt, symlinks into /usr/local/bin
 └── units/                     # Systemd services & timers targeting /usr/local/bin symlinks
 ```
@@ -60,6 +63,11 @@ updates-notify/
 - **Role**: Security boundaries, persistent state management, cryptographic signing/verification, and network streaming.
 - **Why Python (Zero Dependencies)**: Stateful streaming, JSON parsing, constant-time HMAC comparison (`hmac.compare_digest`), persistent atomic disk stores (`/var/lib/updates-notify/consumed_nonces.json`), and safe inert config parsing are notoriously fragile and security-sensitive in Bash. Python eliminates shell injection and token leakage vectors while requiring zero external `pip` dependencies.
 - **Production Location**: Compiled by `runners/build-zipapp.sh` into `/opt/updates-notify/libexec/updates-notify.pyz` and symlinked to `/usr/local/bin/updates-notify`.
+
+### 3. `admin/` — Development & Local Test Infrastructure (Python 3.9+ Pure Stdlib)
+- **Role**: Developer workstation isolation, loopback daemon management, and integration test infrastructure.
+- **Why Standalone**: Runs unprivileged inside `~/.local/`, downloading verified `ntfy` releases into `~/.local/bin/ntfy`, managing loopback daemons (`127.0.0.1:2586`) with dedicated storage (`~/.local/share/updates-notify/test-ntfy/`), provisioning test identities (`eric@in3x.io`), and providing clean setup/shutdown/destroy workflows without requiring root or modifying the host OS.
+- **Production Decoupling**: Production NTFY servers are managed by the standalone `ntfy-config` repository via system packages and systemd; `updates-notify` uses `admin/` solely for local integration testing.
 
 ---
 ## Why not Ansible? 
@@ -379,3 +387,9 @@ Commands use `/etc/conditional-reboot.conf.d/99-local.conf` by default. `--confi
 | `updates-notify set --config <path> <key> <value>` | Atomically writes a 0600 config value; rejects double quotes, backslashes, and newlines before mutation. | `sudo updates-notify set --config /etc/conditional-reboot.conf.d/99-local.conf REBOOT_DELAY_MINUTES 9` |
 | `updates-notify topic <group> <user> [output]` | Generates or updates a site profile without printing secret prefixes. | `updates-notify topic <group> <user> <output-path>` |
 | `updates-notify topic --rotate-secret \| --rotate-emergency <group> [config]` | Rotates fleet secrets and atomically updates config; emergency mode also purges nonces. | Normally root: `sudo updates-notify topic --rotate-secret <group>` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `install [-v <tag>] [-f]` | Downloads official `ntfy` release archive from GitHub, verifies SHA-256 against `checksums.txt`, and installs to `~/.local/bin/ntfy`. | User space: `./admin/ntfy-test.py install` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `setup [-p <port>]` | Configures loopback test instance, spawns background daemon, verifies health, and provisions test user `eric@in3x.io`. | User space: `./admin/ntfy-test.py setup` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `shutdown` | Gracefully stops the running local test daemon via PID file. | User space: `./admin/ntfy-test.py shutdown` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `status [-p <port>]` | Reports binary installation version, daemon running state, PID, and `/v1/health` status. | User space: `./admin/ntfy-test.py status` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `config` | Performs additive configuration check between local `server.yml` and upstream template, reporting deprecation warnings. | User space: `./admin/ntfy-test.py config` |
+| [`./admin/ntfy-test.py`](#adminntfy-testpy) `destroy [--all]` | Stops daemon and cleans binaries and runtime data; `--all` also removes local configuration files. | User space: `./admin/ntfy-test.py destroy` |
