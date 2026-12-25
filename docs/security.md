@@ -273,19 +273,15 @@ Each managed node reports periodic heartbeats to its own private Healthchecks.io
 
 ---
 
-## 12. Adversarial Test Toolkit & Distribution Isolation
+## 12. Defensive Security & Adversarial Test Suite
 
-The repository includes a dedicated negative security testing and stress-testing toolkit ([`tests/test_adversarial.py`](../tests/test_adversarial.py)) designed to rigorously audit boundary conditions, verify fail-closed cryptographic guarantees, and perform concurrency fuzzing.
+The repository includes a dedicated negative security testing and stress-testing toolkit ([`tests/security/test_adversarial.py`](../tests/security/test_adversarial.py)) designed to rigorously audit boundary conditions, verify fail-closed cryptographic guarantees, and perform concurrency fuzzing.
 
-### Target Isolation
-- **Execution Boundary**: Adversarial stress and wire testing is strictly scoped to private, designated staging environments (`<working-vm-host>`, e.g., private node `192.168.21.200`) and loopback interfaces.
-- **Zero Production Interaction**: The adversarial runner interacts only with dedicated test daemons (`~/.local/share/ntfy-config/test-instance`) on private test ports (`2586`) and never targets production infrastructure.
+### Sandbox VM Execution Protocol (<sacrificial-vm-host>)
+- **Sandbox Requirement**: Adversarial stress and wire testing is strictly designed and authorized for execution inside an isolated disposable virtual machine (`<sacrificial-vm-host>`) or local loopback container.
+- **Zero Production Interaction**: The test runner interacts only with dedicated test daemons (`~/.local/share/ntfy-config/test-instance`) on private loopback ports (`127.0.0.1:2586`) and never contacts external networks or production infrastructure.
+- **Benign Canaries**: Fuzzing and subshell injection canaries perform only harmless file touches inside isolated temporary scratch directories; destructive commands (`rm`, `dd`, fork bombs, reverse shells) are strictly prohibited.
+- **Opt-In Gate**: To prevent inadvertent runs during routine development or CI passes, the suite requires explicit activation via `RUN_ADVERSARIAL_TESTS=1`.
 
-### Distribution Isolation Strategy (Preserving Without Public Exposure)
-To prevent adversarial fuzzing routines from being bundled into client distributions while preserving them for regression testing:
-1. **Build Artifact Purity**:
-   [`runners/build-zipapp.sh`](../runners/build-zipapp.sh) bundles exclusively `src/updates_notify/` into `/opt/updates-notify/libexec/updates-notify.pyz`. Testing assets (`tests/`) and administrative tooling (`admin/`) are never included in production binaries or system installations.
-2. **Release Archive Exclusion**:
-   [`.gitattributes`](../.gitattributes) marks `tests/test_adversarial.py export-ignore`, automatically omitting the adversarial harness from `git archive` exports, GitHub source tarballs, and packaging pipelines.
-3. **Internal VCS Tracking**:
-   The suite remains tracked within the canonical WSL development repository and synchronized to internal test hosts (`target`) via Jujutsu and SSH, ensuring zero risk of losing test coverage while safeguarding public distribution channels.
+### Build Artifact Purity
+[`runners/build-zipapp.sh`](../runners/build-zipapp.sh) bundles exclusively `src/updates_notify/` into `/opt/updates-notify/libexec/updates-notify.pyz`. Testing assets (`tests/`) and administrative management tools (`admin/`) are never included in production binaries or system installations.

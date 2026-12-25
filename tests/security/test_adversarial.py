@@ -1,5 +1,13 @@
 """Adversarial security test toolkit for updates-notify.
 
+CRITICAL ENVIRONMENT NOTICE:
+This suite contains defensive regression tests and fuzzing harnesses authorized
+solely for execution inside an isolated sandbox VM (e.g. <sacrificial-vm-host>)
+or unprivileged local loopback environment.
+
+Execution Gate:
+Requires RUN_ADVERSARIAL_TESTS=1 in the environment.
+
 Covers:
 1. Negative input & tamper verification (HMAC bit-flips, malformed headers, timestamp skew).
 2. NonceStore replay regression testing inside and outside expiration windows.
@@ -11,6 +19,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import os
 import secrets
 import shutil
 import socket
@@ -22,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 # Ensure src/ is on sys.path for direct test discovery
-src_dir = Path(__file__).resolve().parent.parent / "src"
+src_dir = Path(__file__).resolve().parent.parent.parent / "src"
 if str(src_dir) not in sys.path:
     sys.path.insert(0, str(src_dir))
 
@@ -38,8 +47,19 @@ from updates_notify.crypto import (
 from updates_notify.listener import _upgrade_lock, process_event, trigger_upgrade_runner
 
 
+def check_adversarial_gate() -> None:
+    if os.environ.get("RUN_ADVERSARIAL_TESTS") != "1":
+        raise unittest.SkipTest(
+            "Adversarial security tests skipped by default; set RUN_ADVERSARIAL_TESTS=1 to run"
+        )
+
+
 class AdversarialPayloadTests(unittest.TestCase):
     """Negative tests for payload verification, tamper detection, and fail-closed security."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        check_adversarial_gate()
 
     def setUp(self) -> None:
         self.test_dir = tempfile.mkdtemp(prefix="adv_payload_")
@@ -243,6 +263,10 @@ class AdversarialPayloadTests(unittest.TestCase):
 class AdversarialNonceReplayTests(unittest.TestCase):
     """Regression testing for NonceStore replay prevention inside and outside time windows."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        check_adversarial_gate()
+
     def setUp(self) -> None:
         self.test_dir = tempfile.mkdtemp(prefix="adv_nonce_")
         self.nonce_file = Path(self.test_dir) / "consumed_nonces.json"
@@ -346,6 +370,10 @@ class AdversarialNonceReplayTests(unittest.TestCase):
 class AdversarialConfigParserFuzzTests(unittest.TestCase):
     """Fuzz testing parse_inert_line with subshells, injection canaries, and malformed quotes."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        check_adversarial_gate()
+
     def setUp(self) -> None:
         self.canary_dir = tempfile.mkdtemp(prefix="adv_canary_")
 
@@ -359,6 +387,7 @@ class AdversarialConfigParserFuzzTests(unittest.TestCase):
         canary3 = Path(self.canary_dir) / "pipe_touched_3"
         canary4 = Path(self.canary_dir) / "redir_touched_4"
         canary5 = Path(self.canary_dir) / "array_touched_5"
+        canary6 = Path(self.canary_dir) / "subshell_touched_6"
 
         fuzz_lines = (
             f'PARAM1="$(touch {canary1})"',
@@ -367,7 +396,7 @@ class AdversarialConfigParserFuzzTests(unittest.TestCase):
             f'PARAM4="test > {canary4}"',
             f"PARAM5=safe_val; touch {canary1}",
             f"PARAM6=safe_val && touch {canary2}",
-            "PARAM7=$(rm -rf /tmp/nonexistent)",
+            f'PARAM7="$(touch {canary6})"',
             "PARAM8=$((1 + 1))",
             f'BLOCKED_PROCESSES=( "apt" "$(touch {canary5})" "dpkg" )',
         )
@@ -387,6 +416,7 @@ class AdversarialConfigParserFuzzTests(unittest.TestCase):
         self.assertFalse(canary3.exists(), "Pipeline was executed!")
         self.assertFalse(canary4.exists(), "Redirection was executed!")
         self.assertFalse(canary5.exists(), "Array subshell was executed!")
+        self.assertFalse(canary6.exists(), "Canary 6 subshell was executed!")
 
     def test_parse_inert_line_quoting_and_metacharacter_fuzz(self) -> None:
         """Fuzz with unterminated quotes, mixed quotes, escaped quotes, and newlines."""
@@ -430,6 +460,10 @@ class AdversarialConfigParserFuzzTests(unittest.TestCase):
 
 class AdversarialConcurrencyAndStressTests(unittest.TestCase):
     """Concurrency and load stress testing against lock contention and replay races."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        check_adversarial_gate()
 
     def setUp(self) -> None:
         self.test_dir = tempfile.mkdtemp(prefix="adv_stress_")
