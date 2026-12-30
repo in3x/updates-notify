@@ -7,10 +7,10 @@ This directory contains defensive regression tests, parser fuzzing harnesses, an
 ## Execution Environment & Sandbox Isolation
 
 > **CRITICAL ENVIRONMENT NOTICE:**  
-> This adversarial test suite is designed and authorized solely for execution inside an isolated, disposable virtual machine sandbox (e.g. `<sacrificial-vm-host>`) or an unprivileged local loopback container.
+> This adversarial test suite is designed and authorized solely for execution against an isolated, disposable virtual machine sandbox (`<sacrificial-vm-host>`) or an unprivileged local loopback environment.
 >
-> - **Loopback-Only Defaults:** All network assertions bind exclusively to `127.0.0.1` or ephemeral local sockets. No external endpoints are contacted.
-> - **Zero Destructive Payloads:** Command-injection and parser fuzzing canaries are benign and strictly scoped to temporary scratch directories (`touch "$CANARY_DIR/..."`). Destructive commands (`rm`, `dd`, fork bombs, reverse shells) are strictly prohibited.
+> - **Mandatory Target VM & Liveness Gate:** A named target VM must be configured via `target-switch` (or `$TARGET_HOST`) and pass an active SSH reachability check before execution.
+> - **Zero Destructive Payloads:** Command-injection and parser fuzzing canaries are benign and strictly scoped to temporary scratch directories on `<sacrificial-vm-host>` (`touch "$CANARY_DIR/..."`). Destructive commands (`rm`, `dd`, fork bombs, reverse shells) are strictly prohibited.
 > - **Explicit Opt-In Gate:** The test runner automatically skips this suite unless the `RUN_ADVERSARIAL_TESTS=1` environment variable is explicitly set.
 
 ---
@@ -18,27 +18,28 @@ This directory contains defensive regression tests, parser fuzzing harnesses, an
 ## Running the Suite
 
 ### 1. Default Behavior (Opted Out)
-Without the gate variable, routine test discovery cleanly skips this suite:
+Without `RUN_ADVERSARIAL_TESTS=1`, routine test discovery cleanly skips this suite:
 ```bash
 python3 -m unittest discover -s tests -v
 # tests/security/test_adversarial.py ... skipped
 ```
 
-### 2. Explicit Execution (Opted In)
-To run the full security and adversarial test suite on `<sacrificial-vm-host>` or local developer loopback:
-```bash
-RUN_ADVERSARIAL_TESTS=1 python3 -m unittest discover -s tests -v
-```
+### 2. Explicit Execution (Opted In on `<sacrificial-vm-host>`)
 
-Or run the security suite directly:
-```bash
-RUN_ADVERSARIAL_TESTS=1 python3 -m unittest tests.security.test_adversarial -v
-```
+1. Select your disposable sandbox VM via `target-switch` and verify reachability:
+   ```bash
+   target-switch <sacrificial-vm-host>
+   ```
 
-Or via the test manager:
-```bash
-./admin/ntfy-test.py test -v
-```
+2. Run the suite via the test manager from WSL:
+   ```bash
+   RUN_ADVERSARIAL_TESTS=1 ./admin/ntfy-test.py test -v
+   ```
+
+3. Or invoke unittest directly over SSH on `<sacrificial-vm-host>`:
+   ```bash
+   ssh "$TARGET_HOST" "cd /home/ubuntu/Projects/updates-notify && RUN_ADVERSARIAL_TESTS=1 python3 -m unittest tests.security.test_adversarial -v"
+   ```
 
 ---
 
