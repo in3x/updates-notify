@@ -243,6 +243,69 @@ class ConfigWriterTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(conf.read_text(encoding="utf-8"), original)
 
+    def test_deploy_merge_preserves_host_credentials_and_places_schema_version_at_top(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_conf = root / "src.conf"
+            dest_conf = root / "dest.conf"
+            src_conf.write_text(
+                "# Configuration Schema Version: 1.0\n"
+                'SCHEMA_VERSION="1.0"\n\n'
+                "# NTFY Fleet Topics\n"
+                'NTFY_ALERTS_TOPIC="new-prefix-alerts"\n'
+                'NTFY_REBOOT_TOPIC="new-prefix-reboot"\n'
+                'NTFY_CONTROL_TOPIC="new-prefix-control"\n'
+                'NTFY_TOKEN="your-token-here"\n'
+                'FLEET_SECRET="new_fleet_secret"\n'
+                'MAINTENANCE_WINDOW_START="02:00"\n'
+                'NEW_OPTION="enabled"\n',
+                encoding="utf-8",
+            )
+            dest_conf.write_text(
+                "# Existing host config\n"
+                'NTFY_ALERTS_TOPIC="host-alerts-custom"\n'
+                'NTFY_REBOOT_TOPIC="host-reboot-custom"\n'
+                'NTFY_CONTROL_TOPIC="host-control-custom"\n'
+                'NTFY_TOKEN="tk_real_token"\n'
+                'FLEET_SECRET="host_fleet_secret"\n'
+                'MAINTENANCE_WINDOW_START="04:00"\n',
+                encoding="utf-8",
+            )
+            deploy_script = REPO_ROOT / "deploy.sh"
+            bash_cmd = (
+                f'source <(sed "/^ensure_python_dependencies/,$d" {deploy_script}); '
+                f'source <(sed -n "/^# Check if a configuration value/,/^# 4. Install Executable/p" {deploy_script} | sed "$d"); '
+                f'merge_config_settings "{src_conf}" "{dest_conf}" 3'
+            )
+            subprocess.run(
+                ["bash", "-c", bash_cmd],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            content = dest_conf.read_text(encoding="utf-8")
+            lines = [line.strip() for line in content.splitlines() if line.strip()]
+
+            # 1. SCHEMA_VERSION must be at the very top (first setting)
+            self.assertEqual(lines[0], "# Configuration Schema Version: 1.0")
+            self.assertEqual(lines[1], 'SCHEMA_VERSION="1.0"')
+
+            # 2. Host credentials must be strictly preserved
+            self.assertIn('NTFY_ALERTS_TOPIC="host-alerts-custom"', content)
+            self.assertIn('NTFY_REBOOT_TOPIC="host-reboot-custom"', content)
+            self.assertIn('NTFY_CONTROL_TOPIC="host-control-custom"', content)
+            self.assertIn('NTFY_TOKEN="tk_real_token"', content)
+            self.assertIn('FLEET_SECRET="host_fleet_secret"', content)
+
+            # 3. Reference default comment placed above custom window, but custom value kept
+            self.assertIn('# Default: MAINTENANCE_WINDOW_START="02:00"', content)
+            self.assertIn('MAINTENANCE_WINDOW_START="04:00"', content)
+
+            # 4. New option added
+            self.assertIn('NEW_OPTION="enabled"', content)
+
 
 if __name__ == "__main__":
     unittest.main()

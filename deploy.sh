@@ -61,6 +61,37 @@ get_site_conf_path() {
     fi
 }
 
+discover_available_groups() {
+    available_groups=()
+    local search_roots=()
+
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        local user_home
+        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
+        [[ -n "${user_home}" && -d "${user_home}/.config/updates-notify/site-conf" ]] && search_roots+=("${user_home}/.config/updates-notify/site-conf")
+    fi
+    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
+    [[ -d "${xdg_base}/updates-notify/site-conf" ]] && search_roots+=("${xdg_base}/updates-notify/site-conf")
+    [[ -d "${REPO_DIR}/site-conf" ]] && search_roots+=("${REPO_DIR}/site-conf")
+
+    shopt -s nullglob
+    for s_root in "${search_roots[@]}"; do
+        for dir in "${s_root}"/*/; do
+            local dir_name
+            dir_name="$(basename "${dir}")"
+            local conf_files=("${dir}"*.conf)
+            if (( ${#conf_files[@]} > 0 )); then
+                local exists=0
+                for g in "${available_groups[@]}"; do
+                    [[ "${g}" == "${dir_name}" ]] && exists=1 && break
+                done
+                [[ ${exists} -eq 0 ]] && available_groups+=("${dir_name}")
+            fi
+        done
+    done
+    shopt -u nullglob
+}
+
 create_new_group_interactive() {
     local new_group=""
     while true; do
@@ -217,33 +248,7 @@ if [[ -z "${SYSTEM_GROUP}" ]]; then
         exit 1
     fi
 
-    shopt -s nullglob
-    available_groups=()
-    local search_roots=()
-
-    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
-        local user_home
-        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
-        [[ -n "${user_home}" && -d "${user_home}/.config/updates-notify/site-conf" ]] && search_roots+=("${user_home}/.config/updates-notify/site-conf")
-    fi
-    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
-    [[ -d "${xdg_base}/updates-notify/site-conf" ]] && search_roots+=("${xdg_base}/updates-notify/site-conf")
-    [[ -d "${REPO_DIR}/site-conf" ]] && search_roots+=("${REPO_DIR}/site-conf")
-
-    for s_root in "${search_roots[@]}"; do
-        for dir in "${s_root}"/*/; do
-            dir_name="$(basename "${dir}")"
-            conf_files=("${dir}"*.conf)
-            if (( ${#conf_files[@]} > 0 )); then
-                local exists=0
-                for g in "${available_groups[@]}"; do
-                    [[ "${g}" == "${dir_name}" ]] && exists=1 && break
-                done
-                [[ ${exists} -eq 0 ]] && available_groups+=("${dir_name}")
-            fi
-        done
-    done
-    shopt -u nullglob
+    discover_available_groups
 
     if (( ${#available_groups[@]} == 0 )); then
         echo "No existing site configurations found."
@@ -456,7 +461,9 @@ backup_and_rotate_config() {
 
     cp -p "${target_file}" "${backup_file}"
     chmod 0600 "${backup_file}"
-    chown root:root "${backup_file}"
+    if [[ ${EUID} -eq 0 ]]; then
+        chown root:root "${backup_file}"
+    fi
     echo "   [BACKUP] Saved backup copy: ${backup_file}"
 
     local target_dir
@@ -486,7 +493,7 @@ is_placeholder_value() {
     clean_val="$(echo "${val}" | tr -d '"'\'' ')"
 
     case "${clean_val}" in
-        ""|"your-token-here"|"your-uuid-here"|"https://hc-ping.com/your-uuid-here"|"your-topic-here"|"your-ntfy-username"|"your-32-byte-hex-secret-here"|"your-alerts-topic"|"your-reboot-topic"|"your-control-topic")
+        ""|"your-token-here"|"your-uuid-here"|"https://hc-ping.com/your-uuid-here"|"your-topic-here"|"your-ntfy-username"|"your-32-byte-hex-secret-here"|"your-alerts-topic"|"your-reboot-topic"|"your-control-topic"|*yourgroup*|abcdef0123456789-*)
             return 0
             ;;
         *)
@@ -570,13 +577,11 @@ merge_config_settings() {
             local vname="${BASH_REMATCH[1]}"
             local def_val="${BASH_REMATCH[2]}"
 
-            # If this was a site-specific credential that got an accidental '# Default:' line matching its value, purge it
+            # If this was a site-specific credential or schema version that got an accidental '# Default:' line, purge it
             case "${vname}" in
-                NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL)
-                    if [[ -n "${src_val[${vname}]:-}" && "${def_val}" == "${src_val[${vname}]}" ]]; then
-                        prev_was_default_for=""
-                        continue
-                    fi
+                NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|NTFY_CMD_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL|SCHEMA_VERSION)
+                    prev_was_default_for=""
+                    continue
                     ;;
             esac
 
@@ -600,6 +605,23 @@ merge_config_settings() {
             local cur_val="${BASH_REMATCH[2]}"
             seen_in_dest["${vname}"]=1
 
+            # Special case: SCHEMA_VERSION
+            if [[ "${vname}" == "SCHEMA_VERSION" ]]; then
+                if [[ -n "${src_assign["SCHEMA_VERSION"]:-}" ]]; then
+                    new_dest_lines+=("${src_assign["SCHEMA_VERSION"]}")
+                    if [[ "${line}" != "${src_assign["SCHEMA_VERSION"]}" ]]; then
+                        echo "   [UPDATE] Updated 'SCHEMA_VERSION' to ${src_val["SCHEMA_VERSION"]}."
+                    else
+                        echo "   [UNCHANGED] 'SCHEMA_VERSION' is up to date."
+                    fi
+                else
+                    new_dest_lines+=("${line}")
+                fi
+                new_dest_lines+=("")
+                prev_was_default_for=""
+                continue
+            fi
+
             # Check if source defines this variable
             if [[ -n "${src_assign[${vname}]:-}" ]]; then
                 # Protection: If source provides a dummy placeholder, NEVER overwrite a working live value!
@@ -611,32 +633,32 @@ merge_config_settings() {
                     continue
                 fi
 
+                # If destination has a placeholder but source has a real configured value, populate it
+                if is_placeholder_value "${cur_val}" && ! is_placeholder_value "${src_val[${vname}]:-}"; then
+                    new_dest_lines+=("${src_assign[${vname}]}")
+                    echo "   [UPDATE] Populated '${vname}' from source (replaces placeholder)."
+                    new_dest_lines+=("")
+                    prev_was_default_for=""
+                    continue
+                fi
+
                 # Insert '# Default:' only for generic settings when default differs from local value
                 case "${vname}" in
-                    NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL)
+                    NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|NTFY_CMD_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL)
+                        # Site/host credentials and topics are strictly preserved from the node's configuration
+                        new_dest_lines+=("${line}")
+                        echo "   [PRESERVED] Preserved local '${vname}'."
                         ;;
                     *)
                         if [[ "${cur_val}" != "${src_val[${vname}]}" && "${prev_was_default_for}" != "${vname}" ]]; then
                             new_dest_lines+=("# Default: ${src_assign[${vname}]}")
                             echo "   [MERGE] Placed reference default above '${vname}'."
                         fi
-                        ;;
-                esac
-
-                # If source specifies an active assignment, check if value changed
-                if (( src_optional[${vname}] == 0 )); then
-                    local target_assign="${src_assign[${vname}]}"
-                    if [[ "${line}" != "${target_assign}" ]]; then
-                        new_dest_lines+=("${target_assign}")
-                        echo "   [UPDATE] Updated '${vname}'."
-                    else
+                        # Host's local setting is strictly preserved below the reference default
                         new_dest_lines+=("${line}")
                         echo "   [UNCHANGED] '${vname}' is unchanged."
-                    fi
-                else
-                    new_dest_lines+=("${line}")
-                    echo "   [UNCHANGED] '${vname}' is unchanged."
-                fi
+                        ;;
+                esac
             else
                 new_dest_lines+=("${line}")
                 echo "   [UNCHANGED] '${vname}' is unchanged."
@@ -668,6 +690,23 @@ merge_config_settings() {
         prev_was_default_for=""
     done < "${dest}"
 
+    # Prepend SCHEMA_VERSION at the top of dest if it was missing from dest
+    if [[ -n "${src_assign["SCHEMA_VERSION"]:-}" && -z "${seen_in_dest["SCHEMA_VERSION"]:-}" ]]; then
+        echo "   [ADDED] Placed 'SCHEMA_VERSION' at top of configuration..."
+        local -a schema_header=()
+        if [[ -n "${src_comments["SCHEMA_VERSION"]:-}" ]]; then
+            while IFS= read -r c_line; do
+                schema_header+=("${c_line}")
+            done <<< "${src_comments["SCHEMA_VERSION"]}"
+        else
+            schema_header+=("# Configuration Schema Version: ${src_val["SCHEMA_VERSION"]}")
+        fi
+        schema_header+=("${src_assign["SCHEMA_VERSION"]}")
+        schema_header+=("")
+        new_dest_lines=("${schema_header[@]}" "${new_dest_lines[@]}")
+        seen_in_dest["SCHEMA_VERSION"]=1
+    fi
+
     # 4. Check for any source variables missing from dest
     for vname in "${src_vars[@]}"; do
         if [[ -z "${seen_in_dest[${vname}]:-}" ]]; then
@@ -696,7 +735,11 @@ merge_config_settings() {
 
     if ! cmp -s "${tmp_file}" "${dest}"; then
         backup_and_rotate_config "${dest}" "${max_backups}"
-        install -m 0600 -o root -g root "${tmp_file}" "${dest}"
+        if [[ ${EUID} -eq 0 ]]; then
+            install -m 0600 -o root -g root "${tmp_file}" "${dest}"
+        else
+            install -m 0600 "${tmp_file}" "${dest}"
+        fi
         echo "   [MERGED] Configuration file updated (backup created)."
     else
         echo "   [UNCHANGED] All configuration values and defaults are up to date."
