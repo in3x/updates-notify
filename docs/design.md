@@ -40,7 +40,7 @@ updates-notify/
 ├── dnf/                       # RHEL/CentOS package manager local overrides
 ├── tests/                     # Security, wire integration, and adversarial regression suites
 ├── docs/anti-patterns.md      # Summary of evaluated and rejected architectural anti-patterns
-└── docs/future-problems.md    # Operational backlog on session disambiguation and bypass models
+└── PROBLEMS-FOR-FUTURE-ME.md  # Operational backlog, technical debt, and future design challenges
 
 ---
 
@@ -187,7 +187,7 @@ The pipeline guarantees that conditional reboots and package upgrades never coll
      - **Hard Blocks**: `package_failure` flag, active package manager locks (`dpkg`, `libdnf5`, `rpmdb`), blocked background processes (`borg`, `rsync`).
      - **Soft Blocks**: `outside_window`, active interactive user sessions (`user_sessions` with UID, terminal PTY, and origin IP).
    - Records the complete audit snapshot to `/var/log/reboot-blocks.log`, syslog, and the NTFY notification body.
-   - For design analysis on future session whitelisting and bypass mechanics, see [Problems for Future Me](future-problems.md).
+   - For design analysis on future session whitelisting and bypass mechanics, see [Problems for Future Me](../PROBLEMS-FOR-FUTURE-ME.md).
 
 7. **In-Window Silent Retries (15-Minute Evaluations)**:
    - `deploy.sh` renders `conditional-reboot.timer` from the active maintenance window. The default 02:00–05:00 window produces quarter-hour slots from 02:00 through 04:45; overnight windows produce calendars on both sides of midnight. Start is inclusive and end is exclusive.
