@@ -121,20 +121,20 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         usage=(
-            "%(prog)s <group> <user> [output]\n"
-            "       %(prog)s (--rotate-secret | --rotate-emergency) <group> [config]"
+            "%(prog)s <group> <user> [output-file]\n"
+            "       %(prog)s (--rotate-secret | --rotate-emergency) <group> [config-file]"
         ),
     )
     rotate_group = parser_topic.add_mutually_exclusive_group()
     rotate_group.add_argument(
         "--rotate-secret",
         action="store_true",
-        help="Perform routine secret rotation (24h grace window)",
+        help="Perform routine secret rotation (keeps prior secret valid for 24h grace window)",
     )
     rotate_group.add_argument(
         "--rotate-emergency",
         action="store_true",
-        help="Perform emergency secret rotation (immediate revocation & nonce purge)",
+        help="Perform emergency secret rotation (immediate revocation & nonce store wipe)",
     )
     parser_topic.add_argument(
         "group",
@@ -144,18 +144,21 @@ def build_parser() -> argparse.ArgumentParser:
         "user_or_config",
         nargs="?",
         default=None,
-        metavar="user | config",
+        metavar="user | config-file",
         help=(
-            "NTFY publisher username (REQUIRED for generate mode; e.g. 'eric@in3x.io') "
-            "OR path to 99-local.conf (OPTIONAL for --rotate modes)"
+            "NTFY username/email authorized to trigger remote actions (REQUIRED when generating) "
+            "OR path to existing config file (OPTIONAL for --rotate modes)"
         ),
     )
     parser_topic.add_argument(
         "output",
         nargs="?",
         default=None,
-        metavar="output",
-        help="Output configuration file path (OPTIONAL for generate mode, defaults to site-conf/<group>/99-local.conf)",
+        metavar="output-file",
+        help=(
+            "Output configuration file path (OPTIONAL for generate mode, "
+            "defaults to ~/.config/updates-notify/site-conf/<group>/99-local.conf or $XDG_CONFIG_HOME)"
+        ),
     )
 
     # Subcommand: set (safe config key writer, no sed metacharacter injection)

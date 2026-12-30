@@ -154,13 +154,13 @@ If you prefer to pre-install dependencies manually before deploying:
 
 ### 1. Generate Site Configuration
 
-Use `generate-topic.sh` to generate a site configuration populated with the 3-topic fleet architecture using a flat, prefix-based namespace (`https://ntfy.sh/<16_HEX_PREFIX>-<SYSTEM_GROUP>-<SUBTOPIC>`) and an independent 256-bit `FLEET_SECRET` (for HMAC signing, never shared or derived from the topics). Providing a valid `ntfy-valid-user` is mandatory to enforce access control:
+Use `generate-topic.sh` to generate a site configuration populated with the 3-topic fleet architecture using a flat, prefix-based namespace (`https://ntfy.sh/<16_HEX_PREFIX>-<SYSTEM_GROUP>-<SUBTOPIC>`) and an independent 256-bit `FLEET_SECRET` (for HMAC signing, never shared or derived from the topics). Providing a valid `ntfy-valid-user` is mandatory to enforce access control. Configurations are created outside the repository under your user's XDG directory:
 
 ```bash
 # Syntax: ./runners/generate-topic.sh <system-group-name> <ntfy-valid-user> [output-file]
 
-./runners/generate-topic.sh homelab eric
-# Output: Writes to site-conf/homelab/99-local.conf (chmod 0600)
+./runners/generate-topic.sh homelab admin@example.com
+# Output: Writes to ~/.config/updates-notify/site-conf/homelab/99-local.conf (chmod 0600)
 ```
 
 This generates three dedicated flat subtopics (strictly validated against NTFY's 64-character limit):
@@ -168,20 +168,20 @@ This generates three dedicated flat subtopics (strictly validated against NTFY's
 2. **Reboot Topic (`<hex>-<group>-reboot`):** Dedicated to scheduled reboots (5-minute countdowns), deferrals, and post-boot startup confirmations.
 3. **Control Topic (`<hex>-<group>-control`):** Dedicated exclusively to outstanding update digests, the background listener daemon (`remote-update-listener.service`), and interactive `[🚀 Apply Updates]` action buttons. Access is strictly controlled.
 
-Edit `site-conf/homelab/99-local.conf` to add your `NTFY_TOKEN` and `HC_PING_URL`:
+Edit `~/.config/updates-notify/site-conf/homelab/99-local.conf` to add your `NTFY_TOKEN` and `HC_PING_URL`:
 
 ```bash
-nano site-conf/homelab/99-local.conf
+nano ~/.config/updates-notify/site-conf/homelab/99-local.conf
 ```
 
-_(Note: `site-conf/*` is excluded via `.gitignore` so your secrets and tokens are never checked into version control.)_
+_(Note: Secrets and configuration profiles reside in `~/.config/updates-notify/site-conf/` outside the git repository, upholding the zero-secret repository standard.)_
 
 
 ---
 
 ### 2. Execute Deployment Script
 
-Run `deploy.sh` as `root`. You can provide your system group name directly, or run it without arguments to interactively choose an existing configuration from `site-conf/` or create a new system group configuration directly from the menu:
+Run `deploy.sh` as `root`. You can provide your system group name directly, or run it without arguments to interactively choose an existing configuration from `~/.config/updates-notify/site-conf/` or create a new system group configuration directly from the menu:
 
 ```bash
 # Syntax: sudo ./deploy.sh [system-group-name]
@@ -222,7 +222,7 @@ channel for any machine.
 
 #### Starting NTFY configuration
 
-1. Create NTFY Reserved topics for each topic in site-conf/<group name>/99-local.conf with permissions:
+1. Create NTFY Reserved topics for each topic in `~/.config/updates-notify/site-conf/<group-name>/99-local.conf` with permissions:
   1. NTFY_ALERTS_TOPIC: I can publish and subscribe, everyone can subscribe
   1. NTFY_REBOOT_TOPIC: I can publish and subscribe, everyone can subscribe
   1. NTFY_CONTROL_TOPIC: Only I can publish and subscribe
@@ -411,3 +411,7 @@ python3 -m unittest discover -s tests -v
 # 4. Build Standalone Zipapp
 ./runners/build-zipapp.sh
 ```
+
+## License
+
+This project is licensed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later). See the [`LICENSE`](LICENSE) file for the full license text.

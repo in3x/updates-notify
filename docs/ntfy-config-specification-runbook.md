@@ -57,8 +57,21 @@ To eliminate ambiguity between production system daemons and local test daemons,
 - **Strict Invariant**: There is NO implicit default mode. An invocation without either `--test` or `--system` must fail with an informative usage error:
   ```python
   mode_group = parser.add_mutually_exclusive_group(required=True)
-  mode_group.add_argument("--test", "--user", dest="mode", action="store_const", const="test", help="Operate in unprivileged user/test mode (~/.local)")
-  mode_group.add_argument("--system", dest="mode", action="store_const", const="system", help="Operate in production system mode (/etc/ntfy, /usr/local)")
+  mode_group.add_argument(
+      "--test",
+      "--user",
+      dest="mode",
+      action="store_const",
+      const="test",
+      help="Operate in unprivileged user/test mode (~/.local)",
+  )
+  mode_group.add_argument(
+      "--system",
+      dest="mode",
+      action="store_const",
+      const="system",
+      help="Operate in production system mode (/etc/ntfy, /usr/local)",
+  )
   ```
 - **Default Config Resolution by Mode**:
   - In `--test` mode: Automatically resolves to `~/.local/share/ntfy-config/test-instance/server.yml`.

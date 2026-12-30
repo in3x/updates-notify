@@ -1,17 +1,17 @@
-"""Adversarial security test toolkit for updates-notify.
+"""Defensive security regression suite for updates-notify.
 
 CRITICAL ENVIRONMENT NOTICE:
-This suite contains defensive regression tests and fuzzing harnesses authorized
-solely for execution inside an isolated sandbox VM (e.g. <sacrificial-vm-host>)
-or unprivileged local loopback environment.
+This suite contains defensive regression tests, property-based input validation
+harnesses, and concurrency stress tests authorized solely for execution inside
+an isolated sandbox VM (e.g. <sacrificial-vm-host>) or unprivileged local loopback environment.
 
 Execution Gate:
-Requires RUN_ADVERSARIAL_TESTS=1 in the environment.
+Requires RUN_SECURITY_TESTS=1 (or legacy RUN_ADVERSARIAL_TESTS=1) in the environment.
 
 Covers:
 1. Negative input & tamper verification (HMAC bit-flips, malformed headers, timestamp skew).
-2. NonceStore replay regression testing inside and outside expiration windows.
-3. parse_inert_line fuzz testing (subshell execution canaries, quotes, backslashes).
+2. NonceStore replay prevention regression testing inside and outside expiration windows.
+3. parse_inert_line property fuzzing (asserting subshell execution canaries are never triggered).
 4. Concurrency & load stress testing (lock contention, race conditions, memory stability).
 """
 
@@ -47,19 +47,25 @@ from updates_notify.crypto import (
 from updates_notify.listener import _upgrade_lock, process_event, trigger_upgrade_runner
 
 
-def check_adversarial_gate() -> None:
-    if os.environ.get("RUN_ADVERSARIAL_TESTS") != "1":
+def check_security_test_gate() -> None:
+    if (
+        os.environ.get("RUN_SECURITY_TESTS") != "1"
+        and os.environ.get("RUN_ADVERSARIAL_TESTS") != "1"
+    ):
         raise unittest.SkipTest(
-            "Adversarial security tests skipped by default; set RUN_ADVERSARIAL_TESTS=1 to run"
+            "Defensive security regression tests skipped by default; set RUN_SECURITY_TESTS=1 to run"
         )
 
 
-class AdversarialPayloadTests(unittest.TestCase):
+check_adversarial_gate = check_security_test_gate
+
+
+class SecurityTamperResistanceTests(unittest.TestCase):
     """Negative tests for payload verification, tamper detection, and fail-closed security."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        check_adversarial_gate()
+        check_security_test_gate()
 
     def setUp(self) -> None:
         self.test_dir = tempfile.mkdtemp(prefix="adv_payload_")
@@ -260,12 +266,12 @@ class AdversarialPayloadTests(unittest.TestCase):
                 self.assertTrue(len(reason) > 0)
 
 
-class AdversarialNonceReplayTests(unittest.TestCase):
+class SecurityNonceReplayTests(unittest.TestCase):
     """Regression testing for NonceStore replay prevention inside and outside time windows."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        check_adversarial_gate()
+        check_security_test_gate()
 
     def setUp(self) -> None:
         self.test_dir = tempfile.mkdtemp(prefix="adv_nonce_")
@@ -367,12 +373,12 @@ class AdversarialNonceReplayTests(unittest.TestCase):
         )
 
 
-class AdversarialConfigParserFuzzTests(unittest.TestCase):
-    """Fuzz testing parse_inert_line with subshells, injection canaries, and malformed quotes."""
+class SecurityConfigParserFuzzTests(unittest.TestCase):
+    """Property fuzz testing parse_inert_line with subshells, injection canaries, and malformed quotes."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        check_adversarial_gate()
+        check_security_test_gate()
 
     def setUp(self) -> None:
         self.canary_dir = tempfile.mkdtemp(prefix="adv_canary_")
@@ -458,12 +464,12 @@ class AdversarialConfigParserFuzzTests(unittest.TestCase):
                 self.assertEqual(v, expected_val)
 
 
-class AdversarialConcurrencyAndStressTests(unittest.TestCase):
+class SecurityConcurrencyStressTests(unittest.TestCase):
     """Concurrency and load stress testing against lock contention and replay races."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        check_adversarial_gate()
+        check_security_test_gate()
 
     def setUp(self) -> None:
         self.test_dir = tempfile.mkdtemp(prefix="adv_stress_")
@@ -584,7 +590,7 @@ class AdversarialConcurrencyAndStressTests(unittest.TestCase):
                 nonce_store=store,
                 current_time=self.now,
             )
-            self.assertFalse(accepted, f"Adversarial event was accepted: {raw[:50]}")
+            self.assertFalse(accepted, f"Malformed event was accepted: {raw[:50]}")
             processed_count += 1
 
         elapsed = time.time() - start_time
@@ -593,6 +599,13 @@ class AdversarialConcurrencyAndStressTests(unittest.TestCase):
         self.assertLess(
             elapsed, 2.0, f"Processing 500 events took too long: {elapsed:.2f}s"
         )
+
+
+# Backward-compatibility aliases
+AdversarialPayloadTests = SecurityTamperResistanceTests
+AdversarialNonceReplayTests = SecurityNonceReplayTests
+AdversarialConfigParserFuzzTests = SecurityConfigParserFuzzTests
+AdversarialConcurrencyAndStressTests = SecurityConcurrencyStressTests
 
 
 if __name__ == "__main__":

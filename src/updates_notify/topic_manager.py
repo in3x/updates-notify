@@ -92,6 +92,25 @@ def extract_config_variable(content: str, key: str) -> str | None:
     return match.group(1) if match else None
 
 
+def get_default_config_path(group: str) -> Path:
+    """Resolve canonical external XDG configuration destination (~/.config/updates-notify/site-conf/<group>/99-local.conf)."""
+    xdg_raw = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg_raw).expanduser().resolve() if xdg_raw else Path.home() / ".config"
+    config_root = base / "updates-notify"
+    try:
+        config_root.mkdir(parents=True, exist_ok=True)
+        os.chmod(config_root, 0o700)
+    except OSError:
+        pass
+    site_dir = config_root / "site-conf" / group
+    try:
+        site_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(site_dir, 0o755)
+    except OSError:
+        pass
+    return site_dir / "99-local.conf"
+
+
 def generate_new_config_text(
     group: str,
     user: str,
@@ -103,7 +122,10 @@ def generate_new_config_text(
     reboot_topic = f"{hex_prefix}-{group}-reboot"
     control_topic = f"{hex_prefix}-{group}-control"
 
-    return f"""# Host Telemetry & Notification Overrides
+    return f"""# Configuration Schema Version: 1.0
+SCHEMA_VERSION="1.0"
+
+# Host Telemetry & Notification Overrides
 # Deploy to /etc/conditional-reboot.conf.d/99-local.conf (chmod 600, root:root)
 
 # NTFY Fleet Topics (3-Channel Architecture: <16_HEX_PREFIX>-<SYSTEM_GROUP>-<SUBTOPIC>)
@@ -154,9 +176,10 @@ def generate_or_update_topic(
 
     if output_path is not None:
         target = Path(output_path)
+    elif repo_dir is not None:
+        target = repo_dir / "site-conf" / group / "99-local.conf"
     else:
-        base = repo_dir if repo_dir else Path.cwd()
-        target = base / "site-conf" / group / "99-local.conf"
+        target = get_default_config_path(group)
 
     target = target.resolve()
 
@@ -226,15 +249,25 @@ def rotate_secret(
     if config_file is not None:
         target = Path(config_file).resolve()
     else:
-        base = repo_dir if repo_dir else Path.cwd()
-        candidate = base / "site-conf" / group / "99-local.conf"
-        if candidate.is_file():
-            target = candidate.resolve()
-        elif Path("/etc/conditional-reboot.conf.d/99-local.conf").is_file():
-            target = Path("/etc/conditional-reboot.conf.d/99-local.conf").resolve()
+        candidates = []
+        if repo_dir is not None:
+            candidates.append(repo_dir / "site-conf" / group / "99-local.conf")
+        candidates.append(get_default_config_path(group))
+        candidates.append(Path.cwd() / "site-conf" / group / "99-local.conf")
+        candidates.append(Path("/etc/conditional-reboot.conf.d/99-local.conf"))
+
+        found = None
+        for candidate in candidates:
+            if candidate.is_file():
+                found = candidate.resolve()
+                break
+
+        if found is not None:
+            target = found
         else:
+            looked = ", ".join(str(c) for c in candidates)
             raise FileNotFoundError(
-                f"Configuration file not found for group '{group}'. Looked in {candidate} and /etc/conditional-reboot.conf.d/99-local.conf"
+                f"Configuration file not found for group '{group}'. Looked in: {looked}"
             )
 
     backup = create_backup(target)

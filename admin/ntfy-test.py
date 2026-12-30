@@ -312,6 +312,7 @@ def handle_test(args: argparse.Namespace, manager_bin: Path) -> int:
 
     env = os.environ.copy()
     env["PYTHONPATH"] = f"src:{env.get('PYTHONPATH', '')}".rstrip(":")
+    env["RUN_SECURITY_TESTS"] = "1"
     env["RUN_ADVERSARIAL_TESTS"] = "1"
     if args.port:
         env["NTFY_TEST_PORT"] = str(args.port)

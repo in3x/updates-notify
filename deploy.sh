@@ -14,6 +14,53 @@ fi
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Helper: interactively create a new system group configuration
+get_site_conf_path() {
+    local group="$1"
+    local candidates=()
+
+    # 1. Check invoking sudo user's ~/.config
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        local user_home
+        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
+        if [[ -n "${user_home}" ]]; then
+            candidates+=("${user_home}/.config/updates-notify/site-conf/${group}/99-local.conf")
+            candidates+=("${user_home}/.config/updates-notify/site-conf/${group}")
+        fi
+    fi
+
+    # 2. Check XDG_CONFIG_HOME or current ~/.config
+    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
+    candidates+=("${xdg_base}/updates-notify/site-conf/${group}/99-local.conf")
+    candidates+=("${xdg_base}/updates-notify/site-conf/${group}")
+
+    # 3. Legacy repo-local fallback
+    candidates+=("${REPO_DIR}/site-conf/${group}/99-local.conf")
+    candidates+=("${REPO_DIR}/site-conf/${group}")
+
+    for cand in "${candidates[@]}"; do
+        if [[ -f "${cand}" ]]; then
+            echo "${cand}"
+            return 0
+        fi
+    done
+
+    for cand in "${candidates[@]}"; do
+        if [[ -d "${cand}" ]]; then
+            echo "${cand}"
+            return 0
+        fi
+    done
+
+    # Default to preferred XDG path
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        local user_home
+        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
+        echo "${user_home}/.config/updates-notify/site-conf/${group}/99-local.conf"
+    else
+        echo "${xdg_base}/updates-notify/site-conf/${group}/99-local.conf"
+    fi
+}
+
 create_new_group_interactive() {
     local new_group=""
     while true; do
@@ -49,7 +96,8 @@ create_new_group_interactive() {
 
     "${REPO_DIR}/runners/generate-topic.sh" "${new_group}" "${new_user}"
 
-    local conf_path="${REPO_DIR}/site-conf/${new_group}/99-local.conf"
+    local conf_path
+    conf_path="$(get_site_conf_path "${new_group}")"
 
     echo ""
     read -r -p "Enter NTFY machine access token (or press Enter to configure later): " input_token
@@ -171,19 +219,34 @@ if [[ -z "${SYSTEM_GROUP}" ]]; then
 
     shopt -s nullglob
     available_groups=()
-    if [[ -d "${REPO_DIR}/site-conf" ]]; then
-        for dir in "${REPO_DIR}/site-conf"/*/; do
+    local search_roots=()
+
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        local user_home
+        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
+        [[ -n "${user_home}" && -d "${user_home}/.config/updates-notify/site-conf" ]] && search_roots+=("${user_home}/.config/updates-notify/site-conf")
+    fi
+    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
+    [[ -d "${xdg_base}/updates-notify/site-conf" ]] && search_roots+=("${xdg_base}/updates-notify/site-conf")
+    [[ -d "${REPO_DIR}/site-conf" ]] && search_roots+=("${REPO_DIR}/site-conf")
+
+    for s_root in "${search_roots[@]}"; do
+        for dir in "${s_root}"/*/; do
             dir_name="$(basename "${dir}")"
             conf_files=("${dir}"*.conf)
             if (( ${#conf_files[@]} > 0 )); then
-                available_groups+=("${dir_name}")
+                local exists=0
+                for g in "${available_groups[@]}"; do
+                    [[ "${g}" == "${dir_name}" ]] && exists=1 && break
+                done
+                [[ ${exists} -eq 0 ]] && available_groups+=("${dir_name}")
             fi
         done
-    fi
+    done
     shopt -u nullglob
 
     if (( ${#available_groups[@]} == 0 )); then
-        echo "No existing site configurations found in site-conf/."
+        echo "No existing site configurations found."
         read -r -p "Create a new system group configuration now? [Y/n]: " create_choice
         create_choice="${create_choice:-Y}"
         if [[ "${create_choice}" =~ ^[Yy]$ ]]; then
@@ -193,7 +256,7 @@ if [[ -z "${SYSTEM_GROUP}" ]]; then
             exit 0
         fi
     else
-        echo "No system group specified. Available configurations in site-conf/:"
+        echo "No system group specified. Available configurations:"
         for i in "${!available_groups[@]}"; do
             echo "  $(( i + 1 ))) ${available_groups[i]}"
         done
@@ -697,26 +760,25 @@ install -d -m 0700 -o root -g root /etc/conditional-reboot.conf.d
 
 CONF_FILE="/etc/conditional-reboot.conf.d/99-local.conf"
 
-SITE_CONF_DIR="${REPO_DIR}/site-conf/${SYSTEM_GROUP}"
-if [[ ! -d "${SITE_CONF_DIR}" ]]; then
-    echo "Error: Site configuration directory not found: ${SITE_CONF_DIR}" >&2
-    echo "Generate it first using: ./runners/generate-topic.sh ${SYSTEM_GROUP}" >&2
-    exit 1
-fi
-
-if [[ -f "${SITE_CONF_DIR}/99-local.conf" ]]; then
-    SOURCE_CONF="${SITE_CONF_DIR}/99-local.conf"
-else
+RESOLVED_CONF="$(get_site_conf_path "${SYSTEM_GROUP}")"
+if [[ -f "${RESOLVED_CONF}" ]]; then
+    SOURCE_CONF="${RESOLVED_CONF}"
+elif [[ -d "${RESOLVED_CONF}" ]]; then
     shopt -s nullglob
-    conf_matches=("${SITE_CONF_DIR}"/*.conf)
+    conf_matches=("${RESOLVED_CONF}"/*.conf)
     shopt -u nullglob
     if (( ${#conf_matches[@]} > 0 )); then
         SOURCE_CONF="${conf_matches[0]}"
     else
-        echo "Error: No configuration file (.conf) found in ${SITE_CONF_DIR}." >&2
-        echo "Generate it first using: ./runners/generate-topic.sh ${SYSTEM_GROUP}" >&2
+        echo "Error: No configuration file (.conf) found in ${RESOLVED_CONF}." >&2
+        echo "Generate it first using: ./runners/generate-topic.sh ${SYSTEM_GROUP} <user>" >&2
         exit 1
     fi
+else
+    echo "Error: Site configuration not found for group '${SYSTEM_GROUP}'." >&2
+    echo "Looked for: ${RESOLVED_CONF}" >&2
+    echo "Generate it first using: ./runners/generate-topic.sh ${SYSTEM_GROUP} <user>" >&2
+    exit 1
 fi
 echo "-> Using site configuration: ${SOURCE_CONF}"
 

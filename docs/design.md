@@ -38,7 +38,7 @@ updates-notify/
 ├── units/                     # Canonical systemd service and timer definitions
 ├── apt/apt.conf.d/            # Debian/Ubuntu package manager local overrides
 ├── dnf/                       # RHEL/CentOS package manager local overrides
-├── tests/                     # Security, wire integration, and adversarial regression suites
+├── tests/                     # Security, wire integration, and hardening regression suites
 ├── docs/anti-patterns.md      # Summary of evaluated and rejected architectural anti-patterns
 └── PROBLEMS-FOR-FUTURE-ME.md  # Operational backlog, technical debt, and future design challenges
 

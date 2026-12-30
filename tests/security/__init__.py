@@ -1,1 +1,1 @@
-"""Security and adversarial test package."""
+"""Defensive security and hardening test package."""

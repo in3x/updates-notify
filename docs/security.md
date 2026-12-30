@@ -273,15 +273,15 @@ Each managed node reports periodic heartbeats to its own private Healthchecks.io
 
 ---
 
-## 12. Defensive Security & Adversarial Test Suite
+## 12. Defensive Security Regression & Boundary Verification Suite
 
-The repository includes a dedicated negative security testing and stress-testing toolkit ([`tests/security/test_adversarial.py`](../tests/security/test_adversarial.py)) designed to rigorously audit boundary conditions, verify fail-closed cryptographic guarantees, and perform concurrency fuzzing.
+The repository includes a dedicated negative security regression and stress-testing toolkit ([`tests/security/test_hardening.py`](../tests/security/test_hardening.py)) designed to rigorously audit boundary conditions, verify fail-closed cryptographic guarantees, and perform concurrency and input validation checks.
 
 ### Sandbox VM Execution Protocol (<sacrificial-vm-host>)
-- **Sandbox Requirement**: Adversarial stress and wire testing is strictly designed and authorized for execution inside an isolated disposable virtual machine (`<sacrificial-vm-host>`) or local loopback container.
+- **Sandbox Requirement**: Defensive stress and boundary testing is strictly designed and authorized for execution inside an isolated disposable virtual machine (`<sacrificial-vm-host>`) or local loopback container.
 - **Zero Production Interaction**: The test runner interacts only with dedicated test daemons (`~/.local/share/ntfy-config/test-instance`) on private loopback ports (`127.0.0.1:2586`) and never contacts external networks or production infrastructure.
-- **Benign Canaries**: Fuzzing and subshell injection canaries perform only harmless file touches inside isolated temporary scratch directories; destructive commands (`rm`, `dd`, fork bombs, reverse shells) are strictly prohibited.
-- **Opt-In Gate**: To prevent inadvertent runs during routine development or CI passes, the suite requires explicit activation via `RUN_ADVERSARIAL_TESTS=1`.
+- **Benign Canaries**: Property fuzzing and subshell injection canaries perform only harmless file touches inside isolated temporary scratch directories; destructive commands (`rm`, `dd`, fork bombs, reverse shells) are strictly prohibited.
+- **Opt-In Gate**: To prevent inadvertent runs during routine development or CI passes, the suite requires explicit activation via `RUN_SECURITY_TESTS=1` (or `RUN_ADVERSARIAL_TESTS=1`).
 
 ### Build Artifact Purity
 [`runners/build-zipapp.sh`](../runners/build-zipapp.sh) bundles exclusively `src/updates_notify/` into `/opt/updates-notify/libexec/updates-notify.pyz`. Testing assets (`tests/`) and administrative management tools (`admin/`) are never included in production binaries or system installations.
