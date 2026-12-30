@@ -48,14 +48,17 @@ def process_event(
     if event_type != "message":
         return False, f"Ignored non-message event type: '{event_type}'"
 
-    # 1. Fail-Closed Publisher Access Control (ACL)
+    # 1. Publisher Access Control (ACL)
+    # Upstream NTFY explicitly omits publisher identities from subscriber JSON streams
+    # (User string `json:"-"`). However, if an authenticating reverse proxy or custom broker
+    # forwards a 'username' attribute, verify that it matches expected_user.
     try:
         expected_user = get_config_string(config, "NTFY_VALID_USER")
     except (TypeError, ValueError) as e:
         return False, f"Invalid publisher ACL configuration: {e}"
     if expected_user and expected_user != "your-ntfy-username":
         sender_user = payload.get("username")
-        if not sender_user or sender_user != expected_user:
+        if sender_user and sender_user != expected_user:
             return (
                 False,
                 f"SECURITY VIOLATION: Unauthorized publisher '{sender_user}' (expected '{expected_user}')",
@@ -186,7 +189,8 @@ def run_listener(
     elif expected_user:
         log_syslog(
             "remote-listener",
-            f"Publisher ACL enabled. Enforcing sender username='{expected_user}'.",
+            f"Publisher ACL enabled for '{expected_user}' (when forwarded by broker); "
+            "HMAC signature verification strictly required for all payloads.",
         )
     else:
         log_syslog(

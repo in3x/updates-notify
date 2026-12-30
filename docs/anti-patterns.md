@@ -160,3 +160,25 @@ Allow management tools that operate in multiple contexts (e.g. production system
 ### The Better Solution
 **Mandatory, Mutually Exclusive Mode Flags:**
 Require an explicit `--system` or `--test` flag on all operational commands with no implicit fallback. Each mode resolves its own sensible default paths (e.g. `/etc/ntfy/server.yml` for system, `~/.local/share/.../server.yml` for test), ensuring deterministic, zero-magic execution.
+
+---
+
+## 8. Relying on Upstream Pub/Sub Brokers to Forward Client Identity for Host-Side Authorization
+
+### The Proposal
+Require that every command received over an NTFY pub/sub JSON event stream contain a `"username"` field, and have the host-side listener reject any incoming event where `payload.get("username")` does not match `NTFY_VALID_USER`.
+
+### Why It Sounded Good
+- It felt like "defense-in-depth": restricting remote action triggers to a specific authorized NTFY username on both the server gateway and the host listener.
+- It matched artificial mock tests where test payloads manually injected `{"username": "authorized_operator"}`.
+
+### Why It's Actually a Bad Idea
+- **Upstream Identity Suppression**: Upstream NTFY intentionally suppresses client identity and sender IP addresses from subscriber JSON event streams (`User string json:"-"` and `Sender netip.Addr json:"-"` in `heckel.io/ntfy/v2/model`). By design, legitimate subscribers on `/<topic>/json` receive `username: null`.
+- **False Rejections (Broken Production)**: Setting `NTFY_VALID_USER` to any real username causes the listener to reject 100% of authentic action button clicks from the NTFY web UI and mobile apps with `SECURITY VIOLATION: Unauthorized publisher 'None'`.
+- **Security Theater**: Even if a pub/sub broker forwarded an unauthenticated string attribute like `"username": "user"`, verifying an unsigned JSON string on an untrusted channel provides zero cryptographic authenticity. Anyone capable of publishing to the topic could simply forge the string.
+
+### The Better Solution
+**Broker-Side Gateway ACLs + Host-Side Cryptographic HMAC Verification:**
+1. **Layer 1 (Gateway Access Control)**: Enforce publisher permissions at the NTFY server edge (`ntfy access <user> <topic> write-only`), rejecting unauthorized publishers with HTTP 401/403 before messages are broadcast.
+2. **Layer 2 (Zero-Trust Cryptographic Payload Verification)**: The host listener relies on 256-bit HMAC-SHA256 signatures (`FLEET_SECRET`), single-use nonces (`consumed_nonces.json`), 24-hour expiration TTLs, and explicit host-tag targeting.
+3. If an upstream proxy or broker explicitly forwards a verified username attribute, the listener validates it; if omitted (standard upstream NTFY behavior), it relies on the cryptographic HMAC signature to prove authenticity.

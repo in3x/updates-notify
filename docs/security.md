@@ -115,7 +115,7 @@ graph TD
     N --> O[Execute /usr/local/bin/apply-all-updates.sh asynchronously]
 ```
 
-1. **Fail-Closed Publisher ACL**: If `NTFY_VALID_USER` is configured, messages without a `"username"` attribute (anonymous events) or with mismatched usernames are dropped immediately before any payload evaluation.
+1. **Publisher Verification**: If an authenticating proxy or custom gateway forwards an authenticated `"username"` attribute, the listener verifies that it matches `NTFY_VALID_USER`. When using standard upstream NTFY servers (where publisher identity is explicitly suppressed from subscriber streams via `json:"-"`), authentication is enforced via mandatory cryptographic HMAC-SHA256 signatures.
 2. **Host-Target Verification**: The payload must explicitly match `${MY_HOSTNAME}` (or short hostname). Messages intended for other hosts are cleanly ignored.
 3. **Unconditional Authentication Requirement**: Unsigned payloads (`apply_all_updates` or `apply_updates:<host>`) and configurations lacking `FLEET_SECRET` are unconditionally rejected.
 4. **Constant-Time Signature Authenticity**: The listener verifies the HMAC-SHA256 hash against `FLEET_SECRET` (or `FLEET_SECRET_PREVIOUS` within the 24-hour rotation grace window) using `hmac.compare_digest()`.
@@ -163,16 +163,10 @@ To prevent the control payload from producing noise or waking your phone:
 ## 5. Publisher Identity Verification & Mandatory `ntfy-valid-user` Credentials
 
 `remote-update-listener.sh` connects to the structured NTFY JSON event stream (`/json`) rather than raw text:
-- In the JSON stream, NTFY supplies the authenticated account name in the `"username"` field.
-- **Mandatory Username Enforcement**: Topic generation (`generate-topic.sh`) requires a valid `ntfy-valid-user` username upfront to prevent unauthorized namespace squatting.
+- **Server Gateway Access Control**: In NTFY, publisher permissions are enforced at the server gateway (using access tokens or Basic auth topic permissions). If an unauthorized user attempts to publish to a protected topic, the NTFY gateway rejects the request with HTTP 401/403.
+- **Upstream Identity Suppression**: In upstream NTFY, the publisher user field is explicitly tagged with `json:"-"` (`model.Message.User`), meaning subscriber JSON event streams omit `"username"`. The listener verifies publisher identity if forwarded by an authenticating broker/proxy, but relies on mandatory HMAC-SHA256 signatures for zero-trust cryptographic verification.
+- **Mandatory Username Enforcement**: Topic generation (`generate-topic.sh`) captures a valid `ntfy-valid-user` username upfront for gateway access control configuration.
 - **Username Syntax Matching Upstream NTFY**: Username validation strictly follows upstream NTFY's regex (`^[-_.+@a-zA-Z0-9]+$`), supporting email addresses (`eric@in3x.io`), tagged emails (`user+tag@domain.com`), and standard alphanumeric/dot/hyphen/underscore usernames while rejecting whitespace, quotes, and shell metacharacters.
-- If `NTFY_VALID_USER` contains a real username in `/etc/conditional-reboot.conf.d/99-local.conf`, the listener drops any message published by unauthorized accounts and audits the security violation. An unset value or the shipped placeholder logs a loud warning that publisher ACL is disabled; mandatory HMAC verification remains active either way. A placeholder `NTFY_TOKEN` likewise logs that the Authorization header is disabled:
-  ```bash
-  if [[ -n "${EXPECTED_USER}" && -n "${sender_user}" && "${sender_user}" != "${EXPECTED_USER}" ]]; then
-      logger -t remote-listener "SECURITY VIOLATION: Blocked execution attempt from unauthorized publisher '${sender_user}'"
-      continue
-  fi
-  ```
 
 ---
 

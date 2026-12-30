@@ -300,14 +300,14 @@ class TestFailClosedACL(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
-    def test_anonymous_event_rejected_when_acl_configured(self):
-        """Anonymous events missing 'username' must be rejected fail-closed."""
+    def test_upstream_ntfy_event_without_username_authenticates_via_hmac(self):
+        """Events from upstream NTFY omit 'username' (json:"-") and must authenticate via HMAC."""
         ts = int(time.time())
         payload = create_signed_payload(self.secret, self.host, ts, "seed_anon")
         event = {
             "event": "message",
             "message": payload,
-            # 'username' is intentionally omitted
+            # 'username' is intentionally omitted by upstream NTFY
         }
 
         accepted, reason = process_event(
@@ -316,8 +316,9 @@ class TestFailClosedACL(unittest.TestCase):
             my_hostname=self.host,
             nonce_store=self.nonce_store,
         )
-        self.assertFalse(accepted)
-        self.assertIn("Unauthorized publisher 'None'", reason)
+        self.assertTrue(
+            accepted, f"HMAC-signed event without username was rejected: {reason}"
+        )
 
     def test_mismatched_username_rejected(self):
         """Events with unauthorized publisher username must be rejected."""
