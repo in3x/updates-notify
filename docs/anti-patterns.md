@@ -182,3 +182,61 @@ Require that every command received over an NTFY pub/sub JSON event stream conta
 1. **Layer 1 (Gateway Access Control)**: Enforce publisher permissions at the NTFY server edge (`ntfy access <user> <topic> write-only`), rejecting unauthorized publishers with HTTP 401/403 before messages are broadcast.
 2. **Layer 2 (Zero-Trust Cryptographic Payload Verification)**: The host listener relies on 256-bit HMAC-SHA256 signatures (`FLEET_SECRET`), single-use nonces (`consumed_nonces.json`), 24-hour expiration TTLs, and explicit host-tag targeting.
 3. If an upstream proxy or broker explicitly forwards a verified username attribute, the listener validates it; if omitted (standard upstream NTFY behavior), it relies on the cryptographic HMAC signature to prove authenticity.
+
+---
+
+## 9. Using 24-Hour TTLs on Action Buttons That Alter Machine Power State
+
+### The Proposal
+Use the same standard 24-hour expiration window (`TTL=86400s`) for power management action buttons (e.g. `[⚠️ Force Reboot]`) as used for routine package update digests.
+
+### Why It Sounded Good
+- Simplicity: reuses the single canonical TTL constant across all signed payloads.
+- Ensures the button doesn't prematurely expire if the operator is busy.
+
+### Why It's Actually a Bad Idea
+- **The "Zombie Button" Danger**: A deferred reboot notification sent at 02:00 AM remains cryptographically valid until 02:00 AM the next day. An operator checking their phone at 2:00 PM during business hours can accidentally tap the stale notification, instantly rebooting a live production node mid-day.
+- **State Drift**: By the time an operator taps a 12-hour-old reboot button, the system state may have completely changed (e.g. an unattended upgrade is running, or critical tasks started).
+
+### The Better Solution
+**Ephemeral Power Management Lifecycles (10–15 Minute Max TTL):**
+Power state alteration buttons must be short-lived (10–15 minutes max, matching the active retry cycle). If not clicked within that narrow window, the token self-invalidates, preventing accidental disruption during later operational hours.
+
+---
+
+## 10. Using Tight (<15 Min) Mobile Push Countdowns for Safety-Critical Abort Windows
+
+### The Proposal
+Schedule an aggressive 5-minute countdown (`shutdown -r +5`) and push a `[🛑 Cancel Reboot]` action button to the operator's mobile notification drawer so they can stop it if needed.
+
+### Why It Sounded Good
+- Keeps maintenance reboots fast and snappy.
+- Gives the operator an "undo" off-ramp.
+
+### Why It's Actually a Bad Idea
+- **Mobile Push Latency & Doze Modes**: Mobile OS battery management (Android Doze, APNs throttling, local polling delays) frequently delays notification display by 1 to 3 minutes.
+- **The Panic Window**: An "undo" button that arrives at minute 3:30 of a 5-minute window leaves the operator with under 90 seconds to unlock their phone, locate the alert, and tap the button.
+- **Race with Service Teardown**: In the final minute of a `shutdown` sequence, systemd begins killing user units, including the remote listener daemon itself. A cancellation tap sent during late shutdown stages will be dropped.
+
+### The Better Solution
+**15-Minute Minimum Remote Grace Windows or Automated In-Window Reboots:**
+For remote cancellation workflows, provide a minimum of **15 minutes** (`shutdown -r +15`). Even better, automate in-window reboots using intelligent idle detection (`logind` session classes) so manual override buttons aren't required at 3:00 AM in the first place.
+
+---
+
+## 11. Exposing Action or Delay Links via Terminal `wall` Broadcasts to Unprivileged Users
+
+### The Proposal
+Include interactive delay links or action trigger tokens in system-wide terminal `wall` messages so logged-in users can tap to postpone a pending reboot.
+
+### Why It Sounded Good
+- Courtesy: gives active users an easy way to say "wait, I'm working here, don't reboot yet."
+
+### Why It's Actually a Bad Idea
+- **Privilege Escalation & Denial of Service**: Any unprivileged local user, automated cron job, or compromised service account reading the PTY stream can extract the link and delay security patches indefinitely, denying critical security reboots.
+- **Token Leakage**: Broadcasting control URLs or signed action tokens across all active pseudoterminals exposes privileged management tokens to every local process on the machine.
+- **Pervasive Silencing**: Most modern desktop terminal emulators default to `mesg n`, meaning `wall` broadcasts are dropped silently anyway.
+
+### The Better Solution
+**Privilege-Gated Control Feeds & Strict Daemon Locks:**
+Keep interactive triggers strictly within authenticated admin channels (`NTFY_CONTROL_TOPIC`). Users on the host prevent reboots through approved programmatic locks (e.g. systemd inhibitors, active non-idle `logind` sessions, or registered lock files), never via exposed interactive broadcast URLs.

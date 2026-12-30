@@ -139,23 +139,47 @@ if ! is_in_maintenance_window "${CURRENT_TIME}" "${MAINTENANCE_WINDOW_START}" "$
     audit_log_entries+=("[Soft] outside_window: ${CURRENT_TIME} (window: ${MAINTENANCE_WINDOW_START}-${MAINTENANCE_WINDOW_END})")
 fi
 
-# Check E: Active User Sessions with Detailed Accounting
+# Check E: Active User Sessions via logind (with who fallback)
 active_sessions=()
-while IFS= read -r who_line; do
-    [[ -z "${who_line}" ]] && continue
-    u_name=$(echo "${who_line}" | awk '{print $1}')
-    [[ "${u_name}" == "root" ]] && continue
-    u_tty=$(echo "${who_line}" | awk '{print $2}')
-    u_from=$(echo "${who_line}" | awk '{print $5}' | tr -d '()')
-    u_uid=$(id -u "${u_name}" 2>/dev/null || echo "unknown")
-    active_sessions+=("${u_name} (UID:${u_uid}, TTY:${u_tty}${u_from:+, From:${u_from}})")
-done < <(who 2>/dev/null || true)
+if command -v loginctl >/dev/null 2>&1; then
+    while IFS= read -r s_line; do
+        [[ -z "${s_line}" ]] && continue
+        s_id=$(echo "${s_line}" | awk '{print $1}')
+        s_user=$(echo "${s_line}" | awk '{print $3}')
+        [[ -z "${s_id}" || "${s_user}" == "root" ]] && continue
+
+        s_class=$(loginctl show-session "${s_id}" -p Class --value 2>/dev/null || echo "user")
+        s_state=$(loginctl show-session "${s_id}" -p State --value 2>/dev/null || echo "unknown")
+        s_idle=$(loginctl show-session "${s_id}" -p IdleHint --value 2>/dev/null || echo "no")
+        s_type=$(loginctl show-session "${s_id}" -p Type --value 2>/dev/null || echo "tty")
+
+        # Ignore background service sessions (e.g. systemd --user, cron)
+        [[ "${s_class}" != "user" ]] && continue
+
+        if [[ "${s_idle}" == "yes" ]]; then
+            audit_log_entries+=("[Info] idle_session: ${s_user} (ID:${s_id}, Type:${s_type})")
+        elif [[ "${s_state}" == "active" ]]; then
+            active_sessions+=("${s_user} (Session:${s_id}, Type:${s_type})")
+            audit_log_entries+=("[Soft] active_user_session: ${s_user} (ID:${s_id}, Type:${s_type})")
+        fi
+    done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
+else
+    while IFS= read -r who_line; do
+        [[ -z "${who_line}" ]] && continue
+        u_name=$(echo "${who_line}" | awk '{print $1}')
+        [[ "${u_name}" == "root" ]] && continue
+        u_tty=$(echo "${who_line}" | awk '{print $2}')
+        u_from=$(echo "${who_line}" | awk '{print $5}' | tr -d '()')
+        u_uid=$(id -u "${u_name}" 2>/dev/null || echo "unknown")
+        active_sessions+=("${u_name} (UID:${u_uid}, TTY:${u_tty}${u_from:+, From:${u_from}})")
+        audit_log_entries+=("[Soft] user_sessions: ${u_name} (UID:${u_uid})")
+    done < <(who 2>/dev/null || true)
+fi
 
 if (( ${#active_sessions[@]} > 0 )); then
     formatted_users="$(IFS=, ; echo "${active_sessions[*]}")"
     formatted_users="${formatted_users//,/, }"
-    soft_blocks+=("Active user sessions: ${formatted_users}")
-    audit_log_entries+=("[Soft] user_sessions: ${formatted_users}")
+    soft_blocks+=("Active (non-idle) user sessions: ${formatted_users}")
 fi
 
 TOTAL_BLOCKS=$(( ${#hard_blocks[@]} + ${#soft_blocks[@]} ))
@@ -167,7 +191,6 @@ if (( TOTAL_BLOCKS == 0 )); then
 
     logger -t conditional-reboot "All safety checks passed. Triggering intentional system reboot.${PKG_INFO}"
     send_ntfy "reboot" "🔄 Reboot Scheduled" "Intentional maintenance reboot scheduled on ${HOSTNAME} by conditional-reboot utility. All safety checks passed.${PKG_INFO} System will reboot in ${REBOOT_DELAY_MINUTES} minutes." "high"
-    send_ntfy "alerts" "🔄 Reboot Scheduled" "Intentional maintenance reboot scheduled on ${HOSTNAME} by conditional-reboot utility. All safety checks passed.${PKG_INFO} System will reboot in ${REBOOT_DELAY_MINUTES} minutes." "high"
     ping_hc ""
     shutdown -r "+${REBOOT_DELAY_MINUTES}" "Automated maintenance reboot scheduled in ${REBOOT_DELAY_MINUTES} minutes by conditional-reboot utility."
     exit 0
@@ -209,7 +232,6 @@ if [[ "${IN_WINDOW}" == "true" ]]; then
         touch /run/updates-notify/reboot_deferred_reported
         BLOCKER_BODY="${BLOCKER_BODY}\n\nRetrying silently every 15 minutes until maintenance window closes at ${MAINTENANCE_WINDOW_END}."
         send_ntfy "reboot" "ℹ️ Reboot Deferred" "${BLOCKER_BODY}" "high"
-        send_ntfy "alerts" "ℹ️ Reboot Deferred" "${BLOCKER_BODY}" "high"
     else
         logger -t conditional-reboot "Silent in-window retry: conditions still blocked. No duplicate alert dispatched."
     fi
