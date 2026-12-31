@@ -4,14 +4,162 @@ set -euo pipefail
 # 1. REGISTER BOOTSTRAP TRAP BEFORE ANY SOURCING OR PATH EXPANSION
 trap 'echo "Fatal: Deploy script failed on line $LINENO" >&2; exit 1' ERR
 
-# Ensure root privileges
+# Non-interactive mode (set by remote deploy): overwrite differing files instead
+# of prompting, and read answers from $1=group only.
+ASSUME_YES=0
+
+# Detect repository root directory
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+show_help() {
+    cat <<EOF
+Usage:
+  Local deploy (run ON the managed machine, as root):
+    sudo $0 [--yes] <system-group-name>
+
+  --yes / -y   non-interactive: overwrite differing files automatically
+               (remote deploys always pass this)
+
+  Remote deploy (run on the WORKSTATION; target just needs SSH + passwordless sudo):
+    $0 <system-group-name> [user@]target-host
+
+  Read-only remote config inspection (workstation side):
+    $0 <system-group-name> --fetch-config [user@]target-host   # save remote 99-local.conf as <local-profile>.remote
+    $0 <system-group-name> --diff-config  [user@]target-host   # diff remote vs local 99-local.conf
+
+Remote deploy syncs this repository to ~/Projects/updates-notify on the target
+(rsync, excluding .git/.jj) and then runs 'sudo ./deploy.sh <group>' there over SSH.
+The on-disk config on the target (/etc/conditional-reboot.conf.d/99-local.conf) stays
+authoritative: the site profile is only merged into it, never overwritten wholesale.
+EOF
+}
+
+# --- Argument parsing: <group> [target-host] [--fetch-config|--diff-config] ---
+FETCH_CONFIG=0
+DIFF_CONFIG=0
+POSITIONAL=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h|--help) show_help; exit 0 ;;
+        -y|--yes) ASSUME_YES=1; shift ;;
+        --fetch-config) FETCH_CONFIG=1; shift ;;
+        --diff-config)  DIFF_CONFIG=1; shift ;;
+        --) shift; while [[ $# -gt 0 ]]; do POSITIONAL+=("$1"); shift; done ;;
+        -*) echo "Error: unknown option '$1'" >&2; show_help >&2; exit 1 ;;
+        *) POSITIONAL+=("$1"); shift ;;
+    esac
+done
+set -- "${POSITIONAL[@]}"
+
+SYSTEM_GROUP_ARG="${1:-}"
+TARGET_HOST="${2:-}"
+
+# Remote config inspection modes run on the workstation as a normal user.
+if [[ $FETCH_CONFIG -eq 1 || $DIFF_CONFIG -eq 1 ]]; then
+    if [[ -z "${SYSTEM_GROUP_ARG}" || -z "${TARGET_HOST}" ]]; then
+        echo "Error: --fetch-config/--diff-config need <group> and [user@]target-host" >&2
+        show_help >&2
+        exit 1
+    fi
+    LOCAL_CONF="$(get_site_conf_path "${SYSTEM_GROUP_ARG}" 2>/dev/null || true)"
+    [[ -f "${LOCAL_CONF}" ]] || LOCAL_CONF="${XDG_CONFIG_HOME:-$HOME/.config}/updates-notify/site-conf/${SYSTEM_GROUP_ARG}/99-local.conf"
+    REMOTE_CONF="/etc/conditional-reboot.conf.d/99-local.conf"
+    TMP_REMOTE="$(mktemp /tmp/updates-notify-remote-99-local.XXXXXX.conf)"
+    trap 'rm -f "${TMP_REMOTE}"' EXIT
+    echo "-> Fetching ${REMOTE_CONF} from ${TARGET_HOST} (read-only)..."
+    pw=""
+    if [[ -n "${SUDO_PASSWORD:-}" ]]; then
+        pw="${SUDO_PASSWORD}"
+    elif [[ -n "${SUDO_PASSWORD_FILE:-}" && -f "${SUDO_PASSWORD_FILE}" ]]; then
+        pw="$(cat "${SUDO_PASSWORD_FILE}")"
+    fi
+    if [[ -n "${pw}" ]]; then
+        printf '%s\n' "${pw}" | ssh "${TARGET_HOST}" "sudo -S -p '' cat '${REMOTE_CONF}'" > "${TMP_REMOTE}" || {
+            echo "Error: could not fetch remote config (need SSH access; sudo password required)." >&2
+            exit 1
+        }
+    else
+        ssh "${TARGET_HOST}" "sudo -n cat '${REMOTE_CONF}'" > "${TMP_REMOTE}" 2>/dev/null || {
+            echo "Error: could not fetch remote config (passwordless sudo required, or set SUDO_PASSWORD/SUDO_PASSWORD_FILE)." >&2
+            exit 1
+        }
+    fi
+    if [[ $FETCH_CONFIG -eq 1 ]]; then
+        DEST="${LOCAL_CONF}.remote"
+        cp "${TMP_REMOTE}" "${DEST}"
+        chmod 0600 "${DEST}"
+        echo "-> Saved remote config to ${DEST}"
+        echo "   Compare with the local profile:  diff ${LOCAL_CONF} ${DEST}"
+    else
+        if [[ ! -f "${LOCAL_CONF}" ]]; then
+            echo "Error: local profile ${LOCAL_CONF} not found." >&2
+            exit 1
+        fi
+        echo "-> Diff of local profile vs remote config on ${TARGET_HOST}:"
+        diff -u "${LOCAL_CONF}" "${TMP_REMOTE}" || true
+    fi
+    exit 0
+fi
+
+# --- Remote deploy mode: workstation -> target over SSH ---
+if [[ -n "${TARGET_HOST}" ]]; then
+    if [[ $EUID -eq 0 ]]; then
+        echo "Error: remote deploy must run as a normal user on the workstation (uses SSH), not root." >&2
+        exit 1
+    fi
+    if [[ -z "${SYSTEM_GROUP_ARG}" ]]; then
+        show_help >&2
+        exit 1
+    fi
+    echo "-> Remote deploy of group '${SYSTEM_GROUP_ARG}' to ${TARGET_HOST}"
+    echo "-> Syncing repository to ${TARGET_HOST}:~/Projects/updates-notify ..."
+    ssh "${TARGET_HOST}" "mkdir -p ~/Projects"
+    # site-conf/ is gitignored, so protect it from --delete; the profile for this
+    # group is pushed explicitly right after.
+    rsync -az --delete --exclude='.git' --exclude='.jj' --exclude='__pycache__' \
+        --filter='P site-conf/' \
+        "${REPO_DIR}/" "${TARGET_HOST}:~/Projects/updates-notify/"
+
+    # Push the workstation's site profile for this group so the remote installer
+    # can merge it into /etc/conditional-reboot.conf.d/99-local.conf (on-disk stays
+    # authoritative). Path mirrors get_site_conf_path on the target.
+    LOCAL_PROFILE=""
+    for cand in \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/updates-notify/site-conf/${SYSTEM_GROUP_ARG}/99-local.conf" \
+        "${REPO_DIR}/site-conf/${SYSTEM_GROUP_ARG}/99-local.conf"; do
+        [[ -f "${cand}" ]] && LOCAL_PROFILE="${cand}" && break
+    done
+    if [[ -f "${LOCAL_PROFILE}" ]]; then
+        echo "-> Pushing site profile ${LOCAL_PROFILE} to ${TARGET_HOST} ..."
+        ssh "${TARGET_HOST}" "mkdir -p ~/Projects/updates-notify/site-conf/${SYSTEM_GROUP_ARG}"
+        scp -q "${LOCAL_PROFILE}" "${TARGET_HOST}:~/Projects/updates-notify/site-conf/${SYSTEM_GROUP_ARG}/99-local.conf"
+    else
+        echo "-> No local site profile for '${SYSTEM_GROUP_ARG}'; remote must already have one (or the menu will offer to create it)."
+    fi
+
+    echo "-> Running installer on ${TARGET_HOST} ..."
+    # Feed the sudo password through stdin on the remote side (ssh -S), so no
+    # TTY is needed: local stdin (or SUDO_PASSWORD_FILE) -> remote sudo -S.
+    pw=""
+    if [[ -n "${SUDO_PASSWORD:-}" ]]; then
+        pw="${SUDO_PASSWORD}"
+    elif [[ -n "${SUDO_PASSWORD_FILE:-}" && -f "${SUDO_PASSWORD_FILE}" ]]; then
+        pw="$(cat "${SUDO_PASSWORD_FILE}")"
+    fi
+    if [[ -n "${pw}" ]]; then
+        printf '%s\n' "${pw}" | ssh "${TARGET_HOST}" "sudo -S -p '' ~/Projects/updates-notify/deploy.sh --yes '${SYSTEM_GROUP_ARG}'"
+    else
+        ssh -t "${TARGET_HOST}" "sudo ~/Projects/updates-notify/deploy.sh --yes '${SYSTEM_GROUP_ARG}'"
+    fi
+    echo "==> Remote deployment to ${TARGET_HOST} complete!"
+    exit 0
+fi
+
+# Ensure root privileges (local mode only)
 if [[ $EUID -ne 0 ]]; then
    echo "Error: This deployment script must be run as root." >&2
    exit 1
 fi
-
-# Detect repository root directory
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Helper: interactively create a new system group configuration
 get_site_conf_path() {
@@ -59,37 +207,6 @@ get_site_conf_path() {
     else
         echo "${xdg_base}/updates-notify/site-conf/${group}/99-local.conf"
     fi
-}
-
-discover_available_groups() {
-    available_groups=()
-    local search_roots=()
-
-    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
-        local user_home
-        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
-        [[ -n "${user_home}" && -d "${user_home}/.config/updates-notify/site-conf" ]] && search_roots+=("${user_home}/.config/updates-notify/site-conf")
-    fi
-    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
-    [[ -d "${xdg_base}/updates-notify/site-conf" ]] && search_roots+=("${xdg_base}/updates-notify/site-conf")
-    [[ -d "${REPO_DIR}/site-conf" ]] && search_roots+=("${REPO_DIR}/site-conf")
-
-    shopt -s nullglob
-    for s_root in "${search_roots[@]}"; do
-        for dir in "${s_root}"/*/; do
-            local dir_name
-            dir_name="$(basename "${dir}")"
-            local conf_files=("${dir}"*.conf)
-            if (( ${#conf_files[@]} > 0 )); then
-                local exists=0
-                for g in "${available_groups[@]}"; do
-                    [[ "${g}" == "${dir_name}" ]] && exists=1 && break
-                done
-                [[ ${exists} -eq 0 ]] && available_groups+=("${dir_name}")
-            fi
-        done
-    done
-    shopt -u nullglob
 }
 
 create_new_group_interactive() {
@@ -238,17 +355,44 @@ echo "==> Deploying updates-notify pipeline to system..."
 ensure_python_dependencies
 
 # Require or select system group configuration
-SYSTEM_GROUP="${1:-}"
+SYSTEM_GROUP="${SYSTEM_GROUP_ARG:-}"
 echo "    System Group: (selecting...)"
 
 if [[ -z "${SYSTEM_GROUP}" ]]; then
     if [[ ! -t 0 ]]; then
         echo "Error: Non-interactive terminal and no system group argument provided." >&2
-        echo "Usage: sudo $0 <system-group-name>" >&2
+        echo "Usage: sudo $0 <system-group-name>   (local)" >&2
+        echo "       $0 <system-group-name> [user@]target-host   (remote)" >&2
         exit 1
     fi
 
-    discover_available_groups
+    shopt -s nullglob
+    available_groups=()
+    local search_roots=()
+
+    if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        local user_home
+        user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
+        [[ -n "${user_home}" && -d "${user_home}/.config/updates-notify/site-conf" ]] && search_roots+=("${user_home}/.config/updates-notify/site-conf")
+    fi
+    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
+    [[ -d "${xdg_base}/updates-notify/site-conf" ]] && search_roots+=("${xdg_base}/updates-notify/site-conf")
+    [[ -d "${REPO_DIR}/site-conf" ]] && search_roots+=("${REPO_DIR}/site-conf")
+
+    for s_root in "${search_roots[@]}"; do
+        for dir in "${s_root}"/*/; do
+            dir_name="$(basename "${dir}")"
+            conf_files=("${dir}"*.conf)
+            if (( ${#conf_files[@]} > 0 )); then
+                local exists=0
+                for g in "${available_groups[@]}"; do
+                    [[ "${g}" == "${dir_name}" ]] && exists=1 && break
+                done
+                [[ ${exists} -eq 0 ]] && available_groups+=("${dir_name}")
+            fi
+        done
+    done
+    shopt -u nullglob
 
     if (( ${#available_groups[@]} == 0 )); then
         echo "No existing site configurations found."
@@ -416,6 +560,12 @@ install_file_safely() {
 
         echo "   [DIFF DETECTED] ${dest} exists and differs from source."
 
+        if [[ ${ASSUME_YES} -eq 1 ]]; then
+            echo "   [AUTO-OVERWRITE] --yes given; overwriting ${dest} (backup kept by caller)."
+            install -m "${mode}" -o "${owner}" -g "${group}" "${src}" "${dest}"
+            return 0
+        fi
+
         while true; do
             local choice
             read -r -p "   Action for ${dest} [y=Overwrite / d=Show diff / n=Skip / c=Cancel]: " choice
@@ -461,9 +611,7 @@ backup_and_rotate_config() {
 
     cp -p "${target_file}" "${backup_file}"
     chmod 0600 "${backup_file}"
-    if [[ ${EUID} -eq 0 ]]; then
-        chown root:root "${backup_file}"
-    fi
+    chown root:root "${backup_file}"
     echo "   [BACKUP] Saved backup copy: ${backup_file}"
 
     local target_dir
@@ -493,7 +641,7 @@ is_placeholder_value() {
     clean_val="$(echo "${val}" | tr -d '"'\'' ')"
 
     case "${clean_val}" in
-        ""|"your-token-here"|"your-uuid-here"|"https://hc-ping.com/your-uuid-here"|"your-topic-here"|"your-ntfy-username"|"your-32-byte-hex-secret-here"|"your-alerts-topic"|"your-reboot-topic"|"your-control-topic"|*yourgroup*|abcdef0123456789-*)
+        ""|"your-token-here"|"your-uuid-here"|"https://hc-ping.com/your-uuid-here"|"your-topic-here"|"your-ntfy-username"|"your-32-byte-hex-secret-here"|"your-alerts-topic"|"your-reboot-topic"|"your-control-topic")
             return 0
             ;;
         *)
@@ -577,11 +725,13 @@ merge_config_settings() {
             local vname="${BASH_REMATCH[1]}"
             local def_val="${BASH_REMATCH[2]}"
 
-            # If this was a site-specific credential or schema version that got an accidental '# Default:' line, purge it
+            # If this was a site-specific credential that got an accidental '# Default:' line matching its value, purge it
             case "${vname}" in
-                NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|NTFY_CMD_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL|SCHEMA_VERSION)
-                    prev_was_default_for=""
-                    continue
+                NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL)
+                    if [[ -n "${src_val[${vname}]:-}" && "${def_val}" == "${src_val[${vname}]}" ]]; then
+                        prev_was_default_for=""
+                        continue
+                    fi
                     ;;
             esac
 
@@ -605,23 +755,6 @@ merge_config_settings() {
             local cur_val="${BASH_REMATCH[2]}"
             seen_in_dest["${vname}"]=1
 
-            # Special case: SCHEMA_VERSION
-            if [[ "${vname}" == "SCHEMA_VERSION" ]]; then
-                if [[ -n "${src_assign["SCHEMA_VERSION"]:-}" ]]; then
-                    new_dest_lines+=("${src_assign["SCHEMA_VERSION"]}")
-                    if [[ "${line}" != "${src_assign["SCHEMA_VERSION"]}" ]]; then
-                        echo "   [UPDATE] Updated 'SCHEMA_VERSION' to ${src_val["SCHEMA_VERSION"]}."
-                    else
-                        echo "   [UNCHANGED] 'SCHEMA_VERSION' is up to date."
-                    fi
-                else
-                    new_dest_lines+=("${line}")
-                fi
-                new_dest_lines+=("")
-                prev_was_default_for=""
-                continue
-            fi
-
             # Check if source defines this variable
             if [[ -n "${src_assign[${vname}]:-}" ]]; then
                 # Protection: If source provides a dummy placeholder, NEVER overwrite a working live value!
@@ -633,32 +766,32 @@ merge_config_settings() {
                     continue
                 fi
 
-                # If destination has a placeholder but source has a real configured value, populate it
-                if is_placeholder_value "${cur_val}" && ! is_placeholder_value "${src_val[${vname}]:-}"; then
-                    new_dest_lines+=("${src_assign[${vname}]}")
-                    echo "   [UPDATE] Populated '${vname}' from source (replaces placeholder)."
-                    new_dest_lines+=("")
-                    prev_was_default_for=""
-                    continue
-                fi
-
                 # Insert '# Default:' only for generic settings when default differs from local value
                 case "${vname}" in
-                    NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|NTFY_CMD_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL)
-                        # Site/host credentials and topics are strictly preserved from the node's configuration
-                        new_dest_lines+=("${line}")
-                        echo "   [PRESERVED] Preserved local '${vname}'."
+                    NTFY_ALERTS_TOPIC|NTFY_REBOOT_TOPIC|NTFY_CONTROL_TOPIC|NTFY_TOPIC|FLEET_SECRET|FLEET_SECRET_CREATED_DATE|FLEET_SECRET_PREVIOUS|NTFY_VALID_USER|NTFY_TOKEN|HC_PING_URL)
                         ;;
                     *)
                         if [[ "${cur_val}" != "${src_val[${vname}]}" && "${prev_was_default_for}" != "${vname}" ]]; then
                             new_dest_lines+=("# Default: ${src_assign[${vname}]}")
                             echo "   [MERGE] Placed reference default above '${vname}'."
                         fi
-                        # Host's local setting is strictly preserved below the reference default
-                        new_dest_lines+=("${line}")
-                        echo "   [UNCHANGED] '${vname}' is unchanged."
                         ;;
                 esac
+
+                # If source specifies an active assignment, check if value changed
+                if (( src_optional[${vname}] == 0 )); then
+                    local target_assign="${src_assign[${vname}]}"
+                    if [[ "${line}" != "${target_assign}" ]]; then
+                        new_dest_lines+=("${target_assign}")
+                        echo "   [UPDATE] Updated '${vname}'."
+                    else
+                        new_dest_lines+=("${line}")
+                        echo "   [UNCHANGED] '${vname}' is unchanged."
+                    fi
+                else
+                    new_dest_lines+=("${line}")
+                    echo "   [UNCHANGED] '${vname}' is unchanged."
+                fi
             else
                 new_dest_lines+=("${line}")
                 echo "   [UNCHANGED] '${vname}' is unchanged."
@@ -690,23 +823,6 @@ merge_config_settings() {
         prev_was_default_for=""
     done < "${dest}"
 
-    # Prepend SCHEMA_VERSION at the top of dest if it was missing from dest
-    if [[ -n "${src_assign["SCHEMA_VERSION"]:-}" && -z "${seen_in_dest["SCHEMA_VERSION"]:-}" ]]; then
-        echo "   [ADDED] Placed 'SCHEMA_VERSION' at top of configuration..."
-        local -a schema_header=()
-        if [[ -n "${src_comments["SCHEMA_VERSION"]:-}" ]]; then
-            while IFS= read -r c_line; do
-                schema_header+=("${c_line}")
-            done <<< "${src_comments["SCHEMA_VERSION"]}"
-        else
-            schema_header+=("# Configuration Schema Version: ${src_val["SCHEMA_VERSION"]}")
-        fi
-        schema_header+=("${src_assign["SCHEMA_VERSION"]}")
-        schema_header+=("")
-        new_dest_lines=("${schema_header[@]}" "${new_dest_lines[@]}")
-        seen_in_dest["SCHEMA_VERSION"]=1
-    fi
-
     # 4. Check for any source variables missing from dest
     for vname in "${src_vars[@]}"; do
         if [[ -z "${seen_in_dest[${vname}]:-}" ]]; then
@@ -735,11 +851,7 @@ merge_config_settings() {
 
     if ! cmp -s "${tmp_file}" "${dest}"; then
         backup_and_rotate_config "${dest}" "${max_backups}"
-        if [[ ${EUID} -eq 0 ]]; then
-            install -m 0600 -o root -g root "${tmp_file}" "${dest}"
-        else
-            install -m 0600 "${tmp_file}" "${dest}"
-        fi
+        install -m 0600 -o root -g root "${tmp_file}" "${dest}"
         echo "   [MERGED] Configuration file updated (backup created)."
     else
         echo "   [UNCHANGED] All configuration values and defaults are up to date."
