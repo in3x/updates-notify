@@ -248,7 +248,11 @@ For scheduled rotations without disrupting active mobile notifications:
 For immediate containment of a compromised credential or token:
 ```bash
 updates-notify topic --rotate-emergency homelab
-# Or via wrapper: ./runners/generate-topic.sh --rotate-emergency homelab
+```
+
+Or using the runner wrapper:
+```bash
+./runners/generate-topic.sh --rotate-emergency homelab
 ```
 
 - **Zero Grace Window**: Immediately purges `FLEET_SECRET_PREVIOUS` and generates a fresh `FLEET_SECRET`.

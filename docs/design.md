@@ -155,6 +155,56 @@ On shared topics spanning multiple machines:
 - **Targeted Action Payloads**: Remote action buttons embed target host IDs (`apply_updates:<hostname>:...`) so other nodes sharing the topic ignore non-targeted commands.
 - **Security Violation Auditing**: All apparent security violations (unauthorized publishers, forged HMAC signatures, replayed nonces, expired commands) are explicitly logged to syslog with `SECURITY VIOLATION:`.
 
+### The N+1 Token & Healthchecks Watchdog Architecture
+
+#### Field Mapping: From `generate-topic.sh` to Configuration & Integrations
+
+When you run `generate-topic.sh <group> <user>` on your workstation, the tool outputs four core cryptographic artifacts:
+1. `NTFY_ALERTS_TOPIC`: e.g. `abcdef0123456789-<group>-alerts`
+2. `NTFY_REBOOT_TOPIC`: e.g. `abcdef0123456789-<group>-reboot`
+3. `NTFY_CONTROL_TOPIC`: e.g. `abcdef0123456789-<group>-control`
+4. `FLEET_SECRET`: e.g. 256-bit hex signing key (`FLEET_SECRET_CREATED_DATE` timestamp)
+
+These map directly across your configuration, NTFY server, and Healthchecks dashboard:
+
+| Generated Field / Setting | Where It Goes in `99-local.conf` | Role on NTFY Server | Role in Healthchecks.io |
+| :--- | :--- | :--- | :--- |
+| **`NTFY_ALERTS_TOPIC`** | `NTFY_ALERTS_TOPIC="..."` | Reserved topic: Public subscribe, authenticated publish. | **NTFY Integration Topic**: Healthchecks delivers down/alarm events directly to this channel. |
+| **`NTFY_REBOOT_TOPIC`** | `NTFY_REBOOT_TOPIC="..."` | Reserved topic: Public subscribe, authenticated publish. | *Not used by Healthchecks.* |
+| **`NTFY_CONTROL_TOPIC`** | `NTFY_CONTROL_TOPIC="..."` | Reserved topic: Strictly restricted to authorized publisher (`<user>`). | *Not used by Healthchecks.* |
+| **`FLEET_SECRET`** | `FLEET_SECRET="..."` | Kept private on managed nodes; never sent over the wire. | *Not used by Healthchecks.* |
+| **`NTFY_VALID_USER`** | `NTFY_VALID_USER="<user>"` | Must match your authenticated NTFY publisher account. | *Not used by Healthchecks.* |
+| **Machine Access Token** | `NTFY_TOKEN="..."` (per machine) | Authenticates outbound telemetry from managed hosts. | *Not used by Healthchecks.* |
+| **Watchdog Access Token** | *Not in node config.* | Authenticates Healthchecks to publish to Alerts topic. | Added to Healthchecks NTFY integration settings. |
+| **Check Ping URL** | `HC_PING_URL="..."` (per machine) | *Not used by NTFY.* | Created per host in Healthchecks (`pw-<host>-failsafe`). |
+
+#### The N+1 Token Partitioning Model
+
+To uphold principle of least privilege while keeping multi-machine administration simple:
+- **Shared Topics**: Every machine in the group publishes alerts, reboots, and digests to the group's three shared topics.
+- **Host Token Isolation ($N$ Tokens)**: Each machine gets its **own unique NTFY access token** (labeled `<host> pw-dc-topics` in the NTFY UI). If an individual host is compromised, revoking that single token immediately locks that specific machine out without breaking notifications for the rest of the fleet.
+- **Watchdog Token Isolation (1 Token)**: Healthchecks.io requires a token to post watchdog failure alerts into `NTFY_ALERTS_TOPIC`. Rather than reusing a machine token or an admin token, Healthchecks uses a single dedicated token labeled `<group> watchdog`.
+- **The Total**: For a fleet of $N$ machines, you manage **$N + 1$ NTFY access tokens** and **$N$ Healthchecks timers**.
+
+#### Step-by-Step NTFY & Healthchecks Setup Runbook
+
+1. **NTFY Server Topic Reservations**:
+   In your NTFY web console (or via `ntfy access` CLI), reserve the 3 topics generated in `99-local.conf`:
+   - `NTFY_ALERTS_TOPIC`: Set permissions to `write-only` for machines (or read-write for admin), and `read-only` for observers/subscribers.
+   - `NTFY_REBOOT_TOPIC`: Set permissions to `write-only` for machines, and `read-only` for observers/subscribers.
+   - `NTFY_CONTROL_TOPIC`: Restrict strictly to `read-write` for your administrator user (`NTFY_VALID_USER`). No anonymous or unauthorized access.
+
+2. **Healthchecks.io Group Integration Setup**:
+   - In NTFY: Create an access token named `<group> watchdog`.
+   - In Healthchecks.io: Under **Integrations**, add a new **NTFY** integration.
+   - Set the destination topic to `NTFY_ALERTS_TOPIC`.
+   - Set the Bearer Authentication token to the `<group> watchdog` token.
+
+3. **Per-Machine Configuration**:
+   On each managed host, edit `/etc/conditional-reboot.conf.d/99-local.conf`:
+   - In NTFY: Create a machine token labeled `<host> pw-dc-topics` and set `NTFY_TOKEN="<token>"`.
+   - In Healthchecks.io: Create a new check named `pw-<host>-failsafe`, set the grace period and schedule, and set `HC_PING_URL="<ping-url>"`.
+
 ---
 
 ## Collision Prevention & Orchestration Safety
@@ -273,3 +323,197 @@ To keep production nodes synchronized with upstream configuration template impro
 - **Upstream Default Sync**: If an upstream default changes in a future release, subsequent deployments update the `# Default:` comment to reflect the new reference value while strictly leaving the host's custom setting below it untouched.
 - **New & Optional Settings**: Any newly introduced parameters (including commented optional parameters like `NTFY_CMD_TOPIC` or `NTFY_VALID_USER`) are automatically appended with their accompanying documentation blocks.
 - **Pre-Modification Backups**: Creates timestamped backups (`.YYYYMMDD-HHMMSS.bak`, retaining up to 3) before making any modifications.
+
+---
+
+### 4. Manual Pre-Installation Reference Commands
+
+While `deploy.sh` resolves all repositories, prerequisites, and `etckeeper` states automatically, administrators preparing baseline golden images or offline templates can pre-install dependencies manually:
+
+#### Enterprise Linux 9 / 10+ & Clones (Rocky Linux, AlmaLinux, CentOS Stream)
+
+1. Resolve the RHEL major version from `/etc/os-release`:
+```bash
+rhel_ver=$(. /etc/os-release && echo "${VERSION_ID%%.*}")
+```
+
+2. Enable the CodeReady Linux Builder (CRB) repository:
+```bash
+if command -v subscription-manager >/dev/null 2>&1; then
+    sudo subscription-manager repos --enable "codeready-builder-for-rhel-${rhel_ver}-$(arch)-rpms"
+elif command -v crb >/dev/null 2>&1; then
+    sudo FORCE_DNF=1 /usr/bin/crb enable
+else
+    sudo dnf config-manager --set-enabled crb 2>/dev/null
+fi
+```
+
+3. Enable Extra Packages for Enterprise Linux (EPEL):
+```bash
+sudo dnf install -y epel-release 2>/dev/null || sudo dnf install -y "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${rhel_ver}.noarch.rpm"
+```
+
+4. Install Python 3.9+, core tools, security dependencies, and `faketime`:
+```bash
+if (( rhel_ver >= 10 )); then
+    sudo dnf install -y python3 python3-pip dnf-plugins-core etckeeper git openssl curl faketime
+else
+    sudo dnf install -y python3 python3-pip dnf-utils dnf-automatic etckeeper git openssl curl faketime
+fi
+```
+
+5. Initialize `etckeeper` (only if `/etc` is not already under version control):
+```bash
+if [[ ! -d /etc/.git && ! -d /etc/.hg && ! -d /etc/.bzr ]]; then
+    sudo etckeeper init
+    sudo etckeeper commit "Initial etckeeper commit prior to deployment"
+fi
+```
+
+#### Ubuntu 22.04+ & Debian 12+
+
+1. Update package repository indexes:
+```bash
+sudo apt-get update -qq
+```
+
+2. Install Python 3.9+, unattended upgrades, and required tools:
+```bash
+sudo apt-get install -y python3 python3-pip unattended-upgrades etckeeper git openssl curl faketime
+```
+
+3. Initialize `etckeeper` (only if `/etc` is not already under version control):
+```bash
+if [[ ! -d /etc/.git && ! -d /etc/.hg && ! -d /etc/.bzr ]]; then
+    sudo etckeeper init
+    sudo etckeeper commit "Initial etckeeper commit prior to deployment"
+fi
+```
+
+---
+
+## Systemd Service Lifecycle & Daemon Execution Model
+
+The systemd units in `updates-notify` fall into two distinct operational categories: **one persistent daemon** and **five ephemeral oneshot services**. Understanding this separation clarifies when and why systemd units require restarts.
+
+### 1. The Persistent Daemon: `remote-update-listener.service`
+
+- **Execution Model**: Runs continuously as a background daemon holding an open HTTP `/json` streaming connection to the NTFY server.
+- **In-Memory State**: Because it runs perpetually, `listener.py` parses `99-local.conf` once on startup and keeps credentials and topics in memory.
+- **When Restart Is Required**:
+  - Whenever credentials or topics change in `99-local.conf` (e.g. rotated `FLEET_SECRET`, updated `NTFY_CONTROL_TOPIC`, `NTFY_TOKEN`, or `NTFY_VALID_USER`).
+  - Whenever listener code or the zipapp binary is replaced on disk (`/opt/updates-notify/libexec/updates-notify.pyz`).
+- **Restart Command**:
+```bash
+sudo systemctl restart remote-update-listener.service
+```
+
+### 2. The Five Oneshot Execution Runners
+
+The remaining services are **oneshot** units triggered by systemd timers or events:
+1. `conditional-reboot.service` (driven by `conditional-reboot.timer`)
+2. `check-updates.service` (driven by `check-updates.timer`)
+3. `pending-updates-digest.service` (driven by `pending-updates-digest.timer`)
+4. `post-boot-notify.service` (driven on boot after network is online)
+5. `failure-notification@.service` (invoked dynamically by systemd `OnFailure=`)
+
+- **Execution Model**: These units do not stay resident in memory. Systemd spawns the runner when scheduled, executes the task, and terminates the process immediately.
+- **Zero Restart Requirement**: Because each runner spawns fresh, it reads `/etc/conditional-reboot.conf.d/99-local.conf` straight from disk on every invocation. Modifications to `BLOCKED_PROCESSES`, `REBOOT_DELAY_MINUTES`, or `HC_PING_URL` take effect automatically on the next scheduled run without restarting any services.
+
+### 3. Timer Rendering Lifecycle (`conditional-reboot.timer`)
+
+The `conditional-reboot.timer` unit is dynamically rendered from the `MAINTENANCE_WINDOW_START` and `MAINTENANCE_WINDOW_END` settings in `99-local.conf`:
+- When you run `deploy.sh`, it invokes `updates-notify reboot-timer` to generate quarter-hour `OnCalendar=` slots (e.g., `*-*-* 02:00,02:15,02:30,...:00`) using `units/conditional-reboot.timer` as a template.
+- Windows that cross midnight (e.g., `22:00` to `04:00`) generate split schedules covering both sides of midnight cleanly.
+- If you edit the maintenance window hours in `99-local.conf`, re-running `deploy.sh` regenerates and reloads the timer:
+```bash
+sudo ./deploy.sh <group>
+```
+
+---
+
+## Verification, Telemetry Auditing & Troubleshooting Runbook
+
+This runbook guides administrators through validating each subsystem, checking logs, and diagnosing issues during deployment or operational audits.
+
+### 1. Verifying Package Managers & Scheduled Timers
+
+Confirm that systemd timers are active and package managers have merged local override rules:
+
+- Verify the reboot timer is active and inspect the next scheduled trigger:
+```bash
+sudo systemctl status conditional-reboot.timer
+```
+
+- On Ubuntu / Debian: Verify that `99unattended-upgrades-local` is actively loaded:
+```bash
+apt-config dump | grep -i "Unattended-Upgrade::"
+```
+
+- On Enterprise Linux / RHEL: Verify `dnf-automatic` timer schedule:
+```bash
+sudo systemctl status dnf-automatic.timer
+```
+
+### 2. Simulating Telemetry Alerts & In-Window Reboots
+
+Validate that notification pipelines reach your NTFY endpoints and that safety locks behave properly:
+
+- Test an urgent failure alert dispatch:
+```bash
+sudo /usr/local/bin/systemd-failure-notify.sh "test-service.service"
+```
+
+- Verify the failure alert reached system logs:
+```bash
+sudo journalctl -t conditional-reboot -n 20
+```
+
+- Simulate maintenance-window execution using `faketime` (tests process/user locks without waiting for 02:00):
+```bash
+sudo faketime '03:30:00' /usr/local/bin/conditional-reboot.sh
+```
+
+- Inspect the audit log tracking why reboots were deferred or allowed:
+```bash
+sudo cat /var/log/reboot-blocks.log
+```
+
+### 3. Validating Remote Actions & Background Listener
+
+Test the interactive update button pipeline end-to-end:
+
+- Trigger a scan for outstanding packages manually (publishes to `NTFY_CONTROL_TOPIC` with `[🚀 Apply Updates]` button if updates exist):
+```bash
+sudo /usr/local/bin/check-updates.sh
+```
+
+- Inspect the scan results in syslog:
+```bash
+sudo journalctl -t check-updates -n 20 --no-pager
+```
+
+- Confirm the background listener daemon is active:
+```bash
+sudo systemctl status remote-update-listener.service
+```
+
+- Stream live incoming events and command execution on the listener daemon:
+```bash
+sudo journalctl -u remote-update-listener -f
+```
+
+- Execute the package upgrade runner directly:
+```bash
+sudo /usr/local/bin/apply-all-updates.sh
+```
+
+- Inspect the package upgrade history log:
+```bash
+sudo tail -n 30 /var/log/package-upgrades.log
+```
+
+- Test the weekly digest generator:
+```bash
+sudo /usr/local/bin/pending-updates-digest.sh
+```
