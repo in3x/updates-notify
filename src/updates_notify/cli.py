@@ -104,9 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     # Subcommand: topic
     parser_topic = subparsers.add_parser(
         "topic",
-        help="Generate or rotate NTFY topics and cryptographic fleet secrets",
+        help="Generate or rotate NTFY topics and cryptographic group secrets",
         description=(
-            "Generate unique 3-channel NTFY topics and cryptographic fleet secrets,\n"
+            "Generate unique 3-channel NTFY topics and cryptographic group secrets,\n"
             "or rotate secrets for an existing configuration.\n\n"
             "Usage Modes:\n"
             "  1. Generate new topics & site config (user is REQUIRED):\n"
@@ -181,9 +181,9 @@ def build_apply_updates_action(
         return None
 
     host_tag = get_host_identifier()
-    fleet_secret = get_config_string(config, "FLEET_SECRET")
-    if fleet_secret:
-        body = create_signed_payload(fleet_secret, host_tag)
+    group_secret = get_config_string(config, "GROUP_SECRET")
+    if group_secret:
+        body = create_signed_payload(group_secret, host_tag)
     else:
         body = f"apply_updates:{host_tag}"
 

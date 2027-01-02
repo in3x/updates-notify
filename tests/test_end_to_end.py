@@ -66,7 +66,7 @@ class EndToEndNTFYTests(unittest.TestCase):
     alerts_topic: str
     reboot_topic: str
     control_topic: str
-    fleet_secret: str
+    group_secret: str
     host: str
     config: dict
 
@@ -140,7 +140,7 @@ exit 0
         cls.alerts_topic = f"{prefix}-e2e-alerts"
         cls.reboot_topic = f"{prefix}-e2e-reboot"
         cls.control_topic = f"{prefix}-e2e-control"
-        cls.fleet_secret = secrets.token_hex(32)
+        cls.group_secret = secrets.token_hex(32)
         cls.host = socket.gethostname().split(".")[0]
         now = int(time.time())
 
@@ -153,8 +153,8 @@ NTFY_ALERTS_TOPIC="{cls.alerts_topic}"
 NTFY_REBOOT_TOPIC="{cls.reboot_topic}"
 NTFY_CONTROL_TOPIC="{cls.control_topic}"
 NTFY_CMD_TOPIC="{cls.control_topic}"
-FLEET_SECRET="{cls.fleet_secret}"
-FLEET_SECRET_CREATED_DATE="{now}"
+GROUP_SECRET="{cls.group_secret}"
+GROUP_SECRET_CREATED_DATE="{now}"
 NONCE_STORE_PATH="{nonces_path}"
 APPLY_UPDATES_RUNNER="{cls.runner_path}"
 MAINTENANCE_WINDOW_START="00:00"
@@ -287,7 +287,7 @@ REBOOT_DELAY_MINUTES="0"
             self.marker_path.unlink(missing_ok=True)
 
             # Generate valid signed payload
-            payload = create_signed_payload(self.fleet_secret, self.host)
+            payload = create_signed_payload(self.group_secret, self.host)
 
             # Publish command to control topic
             post_req = urllib.request.Request(
@@ -336,7 +336,7 @@ REBOOT_DELAY_MINUTES="0"
         try:
             # 1. First trigger
             self.marker_path.unlink(missing_ok=True)
-            payload = create_signed_payload(self.fleet_secret, self.host)
+            payload = create_signed_payload(self.group_secret, self.host)
 
             post_req = urllib.request.Request(
                 f"{self.base_url}/{self.control_topic}",

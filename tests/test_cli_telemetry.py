@@ -27,7 +27,7 @@ class ActionDispatchTests(unittest.TestCase):
             "NTFY_CMD_TOPIC": "control-topic",
             "NTFY_CONTROL_TOPIC": "control-topic",
             "NTFY_TOKEN": "secret-token-123",
-            "FLEET_SECRET": "a" * 64,
+            "GROUP_SECRET": "a" * 64,
         }
 
     def test_action_btn_redacts_by_default_and_requires_opt_in(self):
@@ -77,7 +77,7 @@ class ActionDispatchTests(unittest.TestCase):
         self.assertIn("body=apply_updates:host:", action)
 
     def test_action_btn_rejects_array_secret_cleanly(self):
-        config = dict(self.config, FLEET_SECRET=["x"])
+        config = dict(self.config, GROUP_SECRET=["x"])
         stderr = io.StringIO()
         with (
             patch.object(cli, "load_config", return_value=config),
@@ -86,7 +86,7 @@ class ActionDispatchTests(unittest.TestCase):
         ):
             result = cli.main(["action-btn"])
         self.assertEqual(result, 1)
-        self.assertIn("FLEET_SECRET must be a string", stderr.getvalue())
+        self.assertIn("GROUP_SECRET must be a string", stderr.getvalue())
 
     def test_unknown_subcommand_uses_defensive_parser_error(self):
         parser = MagicMock()

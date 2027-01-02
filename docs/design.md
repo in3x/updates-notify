@@ -26,7 +26,7 @@ updates-notify/
 │       ├── crypto.py          # Single-pass HMAC-SHA256, 24h rotation window, persistent NonceStore
 │       ├── telemetry.py       # In-memory ntfy and Healthchecks.io dispatcher using urllib.request
 │       ├── listener.py        # Streaming ntfy JSON daemon with fail-closed ACL & async worker lock
-│       ├── topic_manager.py   # Structured topic and fleet secret lifecycle manager (atomic config updates)
+│       ├── topic_manager.py   # Structured topic and group secret lifecycle manager (atomic config updates)
 │       └── cli.py             # Unified CLI entrypoint (listen, notify, hc, action-btn, topic, --version)
 │
 ├── admin/
@@ -163,7 +163,7 @@ When you run `generate-topic.sh <group> <user>` on your workstation, the tool ou
 1. `NTFY_ALERTS_TOPIC`: e.g. `abcdef0123456789-<group>-alerts`
 2. `NTFY_REBOOT_TOPIC`: e.g. `abcdef0123456789-<group>-reboot`
 3. `NTFY_CONTROL_TOPIC`: e.g. `abcdef0123456789-<group>-control`
-4. `FLEET_SECRET`: e.g. 256-bit hex signing key (`FLEET_SECRET_CREATED_DATE` timestamp)
+4. `GROUP_SECRET`: e.g. 256-bit hex signing key (`GROUP_SECRET_CREATED_DATE` timestamp)
 
 These map directly across your configuration, NTFY server, and Healthchecks dashboard:
 
@@ -172,7 +172,7 @@ These map directly across your configuration, NTFY server, and Healthchecks dash
 | **`NTFY_ALERTS_TOPIC`** | `NTFY_ALERTS_TOPIC="..."` | Reserved topic: Public subscribe, authenticated publish. | **NTFY Integration Topic**: Healthchecks delivers down/alarm events directly to this channel. |
 | **`NTFY_REBOOT_TOPIC`** | `NTFY_REBOOT_TOPIC="..."` | Reserved topic: Public subscribe, authenticated publish. | *Not used by Healthchecks.* |
 | **`NTFY_CONTROL_TOPIC`** | `NTFY_CONTROL_TOPIC="..."` | Reserved topic: Strictly restricted to authorized publisher (`<user>`). | *Not used by Healthchecks.* |
-| **`FLEET_SECRET`** | `FLEET_SECRET="..."` | Kept private on managed nodes; never sent over the wire. | *Not used by Healthchecks.* |
+| **`GROUP_SECRET`** | `GROUP_SECRET="..."` | Kept private on managed nodes; never sent over the wire. | *Not used by Healthchecks.* |
 | **`NTFY_VALID_USER`** | `NTFY_VALID_USER="<user>"` | Must match your authenticated NTFY publisher account. | *Not used by Healthchecks.* |
 | **Machine Access Token** | `NTFY_TOKEN="..."` (per machine) | Authenticates outbound telemetry from managed hosts. | *Not used by Healthchecks.* |
 | **Watchdog Access Token** | *Not in node config.* | Authenticates Healthchecks to publish to Alerts topic. | Added to Healthchecks NTFY integration settings. |
@@ -182,9 +182,9 @@ These map directly across your configuration, NTFY server, and Healthchecks dash
 
 To uphold principle of least privilege while keeping multi-machine administration simple:
 - **Shared Topics**: Every machine in the group publishes alerts, reboots, and digests to the group's three shared topics.
-- **Host Token Isolation ($N$ Tokens)**: Each machine gets its **own unique NTFY access token** (labeled `<host> pw-dc-topics` in the NTFY UI). If an individual host is compromised, revoking that single token immediately locks that specific machine out without breaking notifications for the rest of the fleet.
+- **Host Token Isolation ($N$ Tokens)**: Each machine gets its **own unique NTFY access token** (labeled `<host> pw-dc-topics` in the NTFY UI). If an individual host is compromised, revoking that single token immediately locks that specific machine out without breaking notifications for the rest of the group.
 - **Watchdog Token Isolation (1 Token)**: Healthchecks.io requires a token to post watchdog failure alerts into `NTFY_ALERTS_TOPIC`. Rather than reusing a machine token or an admin token, Healthchecks uses a single dedicated token labeled `<group> watchdog`.
-- **The Total**: For a fleet of $N$ machines, you manage **$N + 1$ NTFY access tokens** and **$N$ Healthchecks timers**.
+- **The Total**: For a group of $N$ machines, you manage **$N + 1$ NTFY access tokens** and **$N$ Healthchecks timers**.
 
 #### Step-by-Step NTFY & Healthchecks Setup Runbook
 
@@ -268,7 +268,7 @@ The pipeline supports remote action buttons via NTFY (e.g. `[🚀 Apply All Upda
 
 ### 1. Automated Cross-Platform Dependency Provisioning
 
-To enable zero-touch bootstrapping across heterogeneous fleets, `deploy.sh` automates the dependency and repository resolution process:
+To enable zero-touch bootstrapping across heterogeneous groups, `deploy.sh` automates the dependency and repository resolution process:
 
 - **Preflight Python 3.9+ Verification**:
   - Validates `python3 >= 3.9` runtime availability.
@@ -317,7 +317,7 @@ graph TD
 
 To keep production nodes synchronized with upstream configuration template improvements without clobbering host-specific values:
 - **Site-Specific Group Staging (`site-conf/<system-group-name>/`)**: Host and group configurations are staged locally in `site-conf/<group>/99-local.conf` and excluded from version control via `.gitignore`.
-- **Automated Configuration Generator (`generate-topic.sh`)**: Generates pre-populated site configurations containing two separate, independent cryptographic items: a high-entropy NTFY topic name (for public endpoints) and an isolated 256-bit `FLEET_SECRET` (for private HMAC-SHA256 payload signing).
+- **Automated Configuration Generator (`generate-topic.sh`)**: Generates pre-populated site configurations containing two separate, independent cryptographic items: a high-entropy NTFY topic name (for public endpoints) and an isolated 256-bit `GROUP_SECRET` (for private HMAC-SHA256 payload signing).
 - **Group-Targeted Deployments (`deploy.sh <system-group-name>`)**: Extracts site configuration from `site-conf/<group>/` and merges it into the operational `/etc/conditional-reboot.conf.d/99-local.conf`.
 - **Reference Default Commenting**: When a setting exists in the template (`99-local.conf.example`), `deploy.sh` ensures that exactly one `# Default: <template_setting>` line is placed directly above the node's local active assignment, separated by clean blank-line spacing.
 - **Upstream Default Sync**: If an upstream default changes in a future release, subsequent deployments update the `# Default:` comment to reflect the new reference value while strictly leaving the host's custom setting below it untouched.
@@ -401,7 +401,7 @@ The systemd units in `updates-notify` fall into two distinct operational categor
 - **Execution Model**: Runs continuously as a background daemon holding an open HTTP `/json` streaming connection to the NTFY server.
 - **In-Memory State**: Because it runs perpetually, `listener.py` parses `99-local.conf` once on startup and keeps credentials and topics in memory.
 - **When Restart Is Required**:
-  - Whenever credentials or topics change in `99-local.conf` (e.g. rotated `FLEET_SECRET`, updated `NTFY_CONTROL_TOPIC`, `NTFY_TOKEN`, or `NTFY_VALID_USER`).
+  - Whenever credentials or topics change in `99-local.conf` (e.g. rotated `GROUP_SECRET`, updated `NTFY_CONTROL_TOPIC`, `NTFY_TOKEN`, or `NTFY_VALID_USER`).
   - Whenever listener code or the zipapp binary is replaced on disk (`/opt/updates-notify/libexec/updates-notify.pyz`).
 - **Restart Command**:
 ```bash

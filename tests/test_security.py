@@ -39,7 +39,7 @@ class TestConfigSecurity(unittest.TestCase):
     def test_reject_insecure_permissions(self):
         """Reject 0644 or group/world readable/writable permissions when enforce_perms=True."""
         with open(self.conf_path, "w") as f:
-            f.write('FLEET_SECRET="testsecret"\n')
+            f.write('GROUP_SECRET="testsecret"\n')
         self.conf_path.chmod(0o644)
 
         with self.assertRaises(ConfigSecurityError):
@@ -91,9 +91,9 @@ class TestHMACAndRotation(unittest.TestCase):
         self.host = socket.gethostname().split(".")[0]
         self.secret = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
         self.config = {
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(int(time.time())),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(int(time.time())),
         }
 
     def tearDown(self):
@@ -179,9 +179,9 @@ class TestHMACAndRotation(unittest.TestCase):
         )
 
         config = {
-            "FLEET_SECRET": active_secret,
-            "FLEET_SECRET_PREVIOUS": prev_secret,
-            "FLEET_SECRET_CREATED_DATE": str(
+            "GROUP_SECRET": active_secret,
+            "GROUP_SECRET_PREVIOUS": prev_secret,
+            "GROUP_SECRET_CREATED_DATE": str(
                 now - 3600
             ),  # Rotated 1 hour ago (within 24h)
         }
@@ -201,9 +201,9 @@ class TestHMACAndRotation(unittest.TestCase):
 
         # Now test when rotation was 25 hours ago (> 86400s)
         config_expired_rotation = {
-            "FLEET_SECRET": active_secret,
-            "FLEET_SECRET_PREVIOUS": prev_secret,
-            "FLEET_SECRET_CREATED_DATE": str(now - 90000),  # Rotated 25h ago
+            "GROUP_SECRET": active_secret,
+            "GROUP_SECRET_PREVIOUS": prev_secret,
+            "GROUP_SECRET_CREATED_DATE": str(now - 90000),  # Rotated 25h ago
         }
         payload_prev_expired = create_signed_payload(
             prev_secret, self.host, now, "seedprev2"
@@ -228,9 +228,9 @@ class TestPersistentReplayProtection(unittest.TestCase):
         self.host = socket.gethostname().split(".")[0]
         self.secret = "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa"
         self.config = {
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(int(time.time())),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(int(time.time())),
         }
 
     def tearDown(self):
@@ -292,9 +292,9 @@ class TestFailClosedACL(unittest.TestCase):
         self.nonce_store = NonceStore(self.nonce_file)
         self.config = {
             "NTFY_VALID_USER": "authorized_operator",
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(int(time.time())),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(int(time.time())),
         }
 
     def tearDown(self):
@@ -383,9 +383,9 @@ class TestUnsignedRejection(unittest.TestCase):
         self.host = socket.gethostname().split(".")[0]
         self.secret = "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff"
         self.config = {
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(int(time.time())),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(int(time.time())),
         }
 
     def test_apply_all_updates_unconditionally_rejected(self):
@@ -444,7 +444,7 @@ class TestTopicManagerLifecycle(unittest.TestCase):
         original = 'NTFY_TOKEN="old"\n'
         conf_file.write_text(original)
 
-        for value in ('x"\nFLEET_SECRET="evil', "back\\slash", "line\rbreak"):
+        for value in ('x"\nGROUP_SECRET="evil', "back\\slash", "line\rbreak"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     set_config_key(conf_file, "NTFY_TOKEN", value)
@@ -476,7 +476,7 @@ class TestTopicManagerLifecycle(unittest.TestCase):
         )
         with open(conf_file) as f:
             c2 = f.read()
-        self.assertIn("FLEET_SECRET_PREVIOUS=", c2)
+        self.assertIn("GROUP_SECRET_PREVIOUS=", c2)
 
         # 3. Emergency rotate
         self.nonce_store.consume("nonce1", int(time.time()))
@@ -490,7 +490,7 @@ class TestTopicManagerLifecycle(unittest.TestCase):
         )
         with open(conf_file) as f:
             c3 = f.read()
-        self.assertIn('FLEET_SECRET_PREVIOUS=""', c3)
+        self.assertIn('GROUP_SECRET_PREVIOUS=""', c3)
         self.assertFalse(
             self.nonce_store.is_consumed("nonce1"),
             "Emergency rotation must purge nonces!",

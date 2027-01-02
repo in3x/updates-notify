@@ -53,7 +53,7 @@ The suite verifies four core security boundaries:
    - Strict 24-hour expiration TTL enforcement (`now - 86401s` rejected).
    - Strict 300-second future drift tolerance boundary enforcement.
    - Non-canonical timestamp parsing rejection (`+123`, `0123`, decimals, scientific notation).
-   - Safe fail-closed error handling when `FLEET_SECRET` is non-string or malformed.
+   - Safe fail-closed error handling when `GROUP_SECRET` is non-string or malformed.
    - Event processor rejection of invalid JSON, non-dict payloads, and non-string messages.
 
 2. **Token Replay Prevention (`SecurityNonceReplayTests`)**:

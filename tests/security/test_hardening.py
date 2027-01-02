@@ -75,9 +75,9 @@ class SecurityTamperResistanceTests(unittest.TestCase):
         self.secret = secrets.token_hex(32)
         self.now = int(time.time())
         self.config: dict[str, Any] = {
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(self.now),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(self.now),
             "NTFY_VALID_USER": "authorized_operator",
         }
 
@@ -227,12 +227,12 @@ class SecurityTamperResistanceTests(unittest.TestCase):
             self.assertIn("Malformed timestamp", reason)
 
     def test_verify_payload_invalid_secret_types(self) -> None:
-        """Invalid non-string FLEET_SECRET configurations fail closed cleanly without crashing."""
+        """Invalid non-string GROUP_SECRET configurations fail closed cleanly without crashing."""
         seed = secrets.token_hex(8)
         payload = f"apply_updates:{self.host}:{self.now}:{seed}:fake_sig"
         for bad_secret in (["secret_in_list"], {"key": "secret"}, 12345, None):
             bad_config = dict(self.config)
-            bad_config["FLEET_SECRET"] = bad_secret
+            bad_config["GROUP_SECRET"] = bad_secret
             valid, reason = verify_payload(
                 payload, bad_config, my_hostname=self.host, current_time=self.now
             )
@@ -281,9 +281,9 @@ class SecurityNonceReplayTests(unittest.TestCase):
         self.secret = secrets.token_hex(32)
         self.now = int(time.time())
         self.config = {
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(self.now),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(self.now),
         }
 
     def tearDown(self) -> None:
@@ -478,9 +478,9 @@ class SecurityConcurrencyStressTests(unittest.TestCase):
         self.secret = secrets.token_hex(32)
         self.now = int(time.time())
         self.config = {
-            "FLEET_SECRET": self.secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(self.now),
+            "GROUP_SECRET": self.secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(self.now),
         }
 
     def tearDown(self) -> None:

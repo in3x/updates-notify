@@ -21,6 +21,7 @@ from updates_notify.config import (
     render_reboot_config_export,
     render_reboot_timer,
 )
+from updates_notify.deploy_config import merge_config_settings
 from updates_notify.topic_manager import set_config_key
 
 
@@ -258,7 +259,7 @@ class ConfigWriterTests(unittest.TestCase):
                 'NTFY_REBOOT_TOPIC="new-prefix-reboot"\n'
                 'NTFY_CONTROL_TOPIC="new-prefix-control"\n'
                 'NTFY_TOKEN="your-token-here"\n'
-                'FLEET_SECRET="new_fleet_secret"\n'
+                'GROUP_SECRET="new_group_secret"\n'
                 'MAINTENANCE_WINDOW_START="02:00"\n'
                 'NEW_OPTION="enabled"\n',
                 encoding="utf-8",
@@ -269,21 +270,15 @@ class ConfigWriterTests(unittest.TestCase):
                 'NTFY_REBOOT_TOPIC="host-reboot-custom"\n'
                 'NTFY_CONTROL_TOPIC="host-control-custom"\n'
                 'NTFY_TOKEN="tk_real_token"\n'
-                'FLEET_SECRET="host_fleet_secret"\n'
+                'GROUP_SECRET="host_group_secret"\n'
                 'MAINTENANCE_WINDOW_START="04:00"\n',
                 encoding="utf-8",
             )
-            deploy_script = REPO_ROOT / "deploy.sh"
-            bash_cmd = (
-                f'source <(sed "/^ensure_python_dependencies/,$d" {deploy_script}); '
-                f'source <(sed -n "/^# Check if a configuration value/,/^# 4. Install Executable/p" {deploy_script} | sed "$d"); '
-                f'merge_config_settings "{src_conf}" "{dest_conf}" 3'
-            )
-            subprocess.run(
-                ["bash", "-c", bash_cmd],
-                capture_output=True,
-                text=True,
-                check=True,
+            modified = merge_config_settings(src_conf, dest_conf, 3)
+            self.assertTrue(modified)
+            self.assertTrue(
+                list(root.glob("dest.conf.*.bak")),
+                "merge should create a timestamped backup before modifying dest",
             )
             content = dest_conf.read_text(encoding="utf-8")
             lines = [line.strip() for line in content.splitlines() if line.strip()]
@@ -297,7 +292,7 @@ class ConfigWriterTests(unittest.TestCase):
             self.assertIn('NTFY_REBOOT_TOPIC="host-reboot-custom"', content)
             self.assertIn('NTFY_CONTROL_TOPIC="host-control-custom"', content)
             self.assertIn('NTFY_TOKEN="tk_real_token"', content)
-            self.assertIn('FLEET_SECRET="host_fleet_secret"', content)
+            self.assertIn('GROUP_SECRET="host_group_secret"', content)
 
             # 3. Reference default comment placed above custom window, but custom value kept
             self.assertIn('# Default: MAINTENANCE_WINDOW_START="02:00"', content)

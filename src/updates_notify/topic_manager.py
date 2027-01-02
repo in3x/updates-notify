@@ -115,7 +115,7 @@ def generate_new_config_text(
     group: str,
     user: str,
     hex_prefix: str,
-    fleet_secret: str,
+    group_secret: str,
     created_ts: int,
 ) -> str:
     alerts_topic = f"{hex_prefix}-{group}-alerts"
@@ -152,9 +152,9 @@ HC_PING_URL="https://hc-ping.com/your-uuid-here"
 NTFY_VALID_USER="{user}"
 
 # Cryptographic secret for HMAC-SHA256 signing of remote action buttons
-FLEET_SECRET="{fleet_secret}"
-FLEET_SECRET_CREATED_DATE="{created_ts}"
-# FLEET_SECRET_PREVIOUS=""
+GROUP_SECRET="{group_secret}"
+GROUP_SECRET_CREATED_DATE="{created_ts}"
+# GROUP_SECRET_PREVIOUS=""
 
 # Maintenance Constraints & Safety Locks
 MAINTENANCE_WINDOW_START="02:00"
@@ -185,10 +185,10 @@ def generate_or_update_topic(
 
     if not target.is_file():
         hex_prefix = secrets.token_hex(8)
-        fleet_secret = secrets.token_hex(32)
+        group_secret = secrets.token_hex(32)
         created_ts = int(time.time())
         content = generate_new_config_text(
-            group, user, hex_prefix, fleet_secret, created_ts
+            group, user, hex_prefix, group_secret, created_ts
         )
         atomic_write(target, content)
         print(f"==> Site configuration generated successfully: {target}")
@@ -221,11 +221,11 @@ def generate_or_update_topic(
         )
 
     # 2. Secret
-    if not extract_config_variable(content, "FLEET_SECRET"):
+    if not extract_config_variable(content, "GROUP_SECRET"):
         new_secret = secrets.token_hex(32)
         now_ts = int(time.time())
-        content = set_config_variable(content, "FLEET_SECRET", new_secret)
-        content = set_config_variable(content, "FLEET_SECRET_CREATED_DATE", str(now_ts))
+        content = set_config_variable(content, "GROUP_SECRET", new_secret)
+        content = set_config_variable(content, "GROUP_SECRET_CREATED_DATE", str(now_ts))
 
     # 3. User
     if user != "your-ntfy-username":
@@ -243,7 +243,7 @@ def rotate_secret(
     repo_dir: Path | None = None,
     nonce_store: NonceStore | None = None,
 ) -> Path:
-    """Rotate fleet secret (routine 24h grace or immediate emergency revocation)."""
+    """Rotate group secret (routine 24h grace or immediate emergency revocation)."""
     validate_group_name(group)
 
     if config_file is not None:
@@ -276,18 +276,18 @@ def rotate_secret(
     with open(target, "r", encoding="utf-8") as f:
         content = f.read()
 
-    old_secret = extract_config_variable(content, "FLEET_SECRET") or ""
+    old_secret = extract_config_variable(content, "GROUP_SECRET") or ""
     new_secret = secrets.token_hex(32)
     now_ts = int(time.time())
 
     if emergency:
         print(f"==> ⚠️  PERFORMING EMERGENCY SECRET ROTATION FOR '{group}'...")
         # Purge previous secret and compromised current secret
-        content = remove_config_variable(content, "FLEET_SECRET_PREVIOUS")
-        content = remove_config_variable(content, "FLEET_SECRET")
-        content = set_config_variable(content, "FLEET_SECRET", new_secret)
-        content = set_config_variable(content, "FLEET_SECRET_CREATED_DATE", str(now_ts))
-        content = set_config_variable(content, "FLEET_SECRET_PREVIOUS", "")
+        content = remove_config_variable(content, "GROUP_SECRET_PREVIOUS")
+        content = remove_config_variable(content, "GROUP_SECRET")
+        content = set_config_variable(content, "GROUP_SECRET", new_secret)
+        content = set_config_variable(content, "GROUP_SECRET_CREATED_DATE", str(now_ts))
+        content = set_config_variable(content, "GROUP_SECRET_PREVIOUS", "")
 
         # Clear consumed nonces store
         if nonce_store is None:
@@ -299,9 +299,9 @@ def rotate_secret(
             f"==> Performing routine secret rotation for '{group}' (24h grace window)..."
         )
         if old_secret:
-            content = set_config_variable(content, "FLEET_SECRET_PREVIOUS", old_secret)
-        content = set_config_variable(content, "FLEET_SECRET", new_secret)
-        content = set_config_variable(content, "FLEET_SECRET_CREATED_DATE", str(now_ts))
+            content = set_config_variable(content, "GROUP_SECRET_PREVIOUS", old_secret)
+        content = set_config_variable(content, "GROUP_SECRET", new_secret)
+        content = set_config_variable(content, "GROUP_SECRET_CREATED_DATE", str(now_ts))
 
     atomic_write(target, content)
     print(f"    Config file:      {target}")

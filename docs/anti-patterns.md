@@ -69,7 +69,7 @@ Read the major version cleanly from `/etc/os-release` (`VERSION_ID`), validate t
 ## 3. Embedding Secrets in Public Topic Names
 
 ### The Proposal
-Derive the public NTFY topic name directly from the local cryptographic secret (`FLEET_SECRET`) to ensure unique, unguessable URLs.
+Derive the public NTFY topic name directly from the local cryptographic secret (`GROUP_SECRET`) to ensure unique, unguessable URLs.
 
 ### Why It Sounded Good
 - Reduced the number of generated secrets to a single value.
@@ -77,13 +77,13 @@ Derive the public NTFY topic name directly from the local cryptographic secret (
 
 ### Why It's Actually a Bad Idea
 - **Public vs. Private Exposure**: Topic names are visible in plaintext URLs, HTTP reverse-proxy logs, browser histories, and push notification payloads.
-- **Compromising the Signing Key**: If the topic name contains or is derived from `FLEET_SECRET`, anyone observing network traffic immediately gains the private key needed to forge HMAC-SHA256 update commands.
+- **Compromising the Signing Key**: If the topic name contains or is derived from `GROUP_SECRET`, anyone observing network traffic immediately gains the private key needed to forge HMAC-SHA256 update commands.
 
 ### The Better Solution
 **Complete Cryptographic Separation:**
 `generate-topic.sh` generates two independent, unrelated values:
 - A high-entropy public topic namespace for message routing (`<16-hex>-<group>-<subtopic>`).
-- An isolated 256-bit private key (`FLEET_SECRET`) locked down with `chmod 0600 root:root` that is never transmitted, exposed in URLs, or derived from topic strings.
+- An isolated 256-bit private key (`GROUP_SECRET`) locked down with `chmod 0600 root:root` that is never transmitted, exposed in URLs, or derived from topic strings.
 
 ---
 
@@ -136,7 +136,7 @@ Embed complete server installation, APT `.deb` package configuration, and system
 ### Why It's Actually a Bad Idea
 - **Violates Separation of Concerns**: `updates-notify` is an operational client and notification dispatcher. Bundling server packaging clutters the client codebase with unrelated server dependencies, APT repositories, and system service units.
 - **Requires Root Privileges for Development/Testing**: Full server packaging requires `sudo` / `root` to install system packages and open ports, complicating local development and CI testing.
-- **Code Duplication Across Fleets**: Every tool in a fleet needing an NTFY server would end up reinventing or copying the server installer.
+- **Code Duplication Across Fleets**: Every tool in a group needing an NTFY server would end up reinventing or copying the server installer.
 
 ### The Better Solution
 **Dedicated Appliance Repository + Unprivileged Local Test Daemon:**
@@ -180,7 +180,7 @@ Require that every command received over an NTFY pub/sub JSON event stream conta
 ### The Better Solution
 **Broker-Side Gateway ACLs + Host-Side Cryptographic HMAC Verification:**
 1. **Layer 1 (Gateway Access Control)**: Enforce publisher permissions at the NTFY server edge (`ntfy access <user> <topic> write-only`), rejecting unauthorized publishers with HTTP 401/403 before messages are broadcast.
-2. **Layer 2 (Zero-Trust Cryptographic Payload Verification)**: The host listener relies on 256-bit HMAC-SHA256 signatures (`FLEET_SECRET`), single-use nonces (`consumed_nonces.json`), 24-hour expiration TTLs, and explicit host-tag targeting.
+2. **Layer 2 (Zero-Trust Cryptographic Payload Verification)**: The host listener relies on 256-bit HMAC-SHA256 signatures (`GROUP_SECRET`), single-use nonces (`consumed_nonces.json`), 24-hour expiration TTLs, and explicit host-tag targeting.
 3. If an upstream proxy or broker explicitly forwards a verified username attribute, the listener validates it; if omitted (standard upstream NTFY behavior), it relies on the cryptographic HMAC signature to prove authenticity.
 
 ---

@@ -132,8 +132,8 @@ NTFY_ALERTS_TOPIC="{alerts_topic}"
 NTFY_REBOOT_TOPIC="{reboot_topic}"
 NTFY_CONTROL_TOPIC="{control_topic}"
 NTFY_CMD_TOPIC="{control_topic}"
-FLEET_SECRET="{secret}"
-FLEET_SECRET_CREATED_DATE="{now}"
+GROUP_SECRET="{secret}"
+GROUP_SECRET_CREATED_DATE="{now}"
 NONCE_STORE_PATH="{DEFAULT_NONCES_FILE}"
 APPLY_UPDATES_RUNNER="{runner_script}"
 MAINTENANCE_WINDOW_START="00:00"
@@ -150,7 +150,7 @@ export NTFY_VALID_USER="{user}"
 export NTFY_ALERTS_TOPIC="{alerts_topic}"
 export NTFY_REBOOT_TOPIC="{reboot_topic}"
 export NTFY_CONTROL_TOPIC="{control_topic}"
-export FLEET_SECRET="{secret}"
+export GROUP_SECRET="{secret}"
 """
     atomic_write(env_path, env_content, 0o600)
 
@@ -160,7 +160,7 @@ export FLEET_SECRET="{secret}"
         "alerts_topic": alerts_topic,
         "reboot_topic": reboot_topic,
         "control_topic": control_topic,
-        "fleet_secret": secret,
+        "group_secret": secret,
     }
 
 
@@ -225,7 +225,7 @@ def handle_setup(args: argparse.Namespace, manager_bin: Path) -> int:
         print(f"  Alerts Topic:   {un_info.get('alerts_topic')}")
         print(f"  Reboot Topic:   {un_info.get('reboot_topic')}")
         print(f"  Control Topic:  {un_info.get('control_topic')}")
-        print(f"  Fleet Secret:   {un_info['fleet_secret'][:16]}...")
+        print(f"  Fleet Secret:   {un_info['group_secret'][:16]}...")
         print("=" * 65)
         print("\nTo activate in your current shell:")
         print(f"  source {un_info.get('env_file')}\n")

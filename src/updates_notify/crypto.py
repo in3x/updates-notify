@@ -178,21 +178,21 @@ def verify_payload(
     Returns:
         (is_valid, reason_str)
     """
-    # 1. Unconditional FLEET_SECRET requirement & rejection of unsigned commands
+    # 1. Unconditional GROUP_SECRET requirement & rejection of unsigned commands
     if not isinstance(payload, str):
         return False, "Payload must be a string"
     if _is_unsigned_command(payload):
         return (
             False,
-            "Unsigned payloads rejected: FLEET_SECRET is unconditionally required",
+            "Unsigned payloads rejected: GROUP_SECRET is unconditionally required",
         )
 
     try:
-        fleet_secret = get_config_string(config, "FLEET_SECRET")
+        group_secret = get_config_string(config, "GROUP_SECRET")
     except (TypeError, ValueError) as e:
         return False, str(e)
-    if not fleet_secret:
-        return False, "FLEET_SECRET is required but not configured on this host"
+    if not group_secret:
+        return False, "GROUP_SECRET is required but not configured on this host"
 
     # 2. Host Target Matching
     if my_hostname is None:
@@ -242,24 +242,24 @@ def verify_payload(
 
     # 4. Cryptographic HMAC Verification with 24h grace window for rotated secrets
     try:
-        prev_secret = get_config_string(config, "FLEET_SECRET_PREVIOUS")
+        prev_secret = get_config_string(config, "GROUP_SECRET_PREVIOUS")
     except (TypeError, ValueError) as e:
         return False, str(e)
     try:
-        created_date = int(config.get("FLEET_SECRET_CREATED_DATE") or 0)
+        created_date = int(config.get("GROUP_SECRET_CREATED_DATE") or 0)
     except (ValueError, TypeError):
         created_date = 0
 
     sig_valid = False
 
-    # Check active FLEET_SECRET
-    expected_sig = compute_hmac(fleet_secret, target_host, cmd_ts, seed)
+    # Check active GROUP_SECRET
+    expected_sig = compute_hmac(group_secret, target_host, cmd_ts, seed)
     if hmac.compare_digest(cmd_sig.lower(), expected_sig.lower()):
         sig_valid = True
     elif seed is not None:
         # Check legacy multi-round stretch
         legacy_sig = compute_legacy_multi_round_hmac(
-            fleet_secret, target_host, cmd_ts, seed
+            group_secret, target_host, cmd_ts, seed
         )
         if hmac.compare_digest(cmd_sig.lower(), legacy_sig.lower()):
             sig_valid = True

@@ -33,7 +33,7 @@ graph TD
 
     subgraph Layer2 ["Layer 2: Host-Side Cryptographic Validation (Local Server)"]
         G4 --> H1[remote-update-listener.sh]
-        H1 --> H2{Verify 16-Round HMAC with FLEET_SECRET}
+        H1 --> H2{Verify 16-Round HMAC with GROUP_SECRET}
         H2 -->|Failed| H3[Drop: Invalid Signature]
         H2 -->|Passed| H4{Check 24h TTL & Anti-Replay Nonce}
         H4 -->|Fresh| H5[Execute /usr/local/bin/apply-all-updates.sh]
@@ -48,8 +48,8 @@ Combining server-side ACLs with host-side HMAC signatures creates two completely
 | :--- | :--- | :--- | :--- |
 | **Stream Eavesdropping** | ✅ Blocked (Gateway rejects unauthenticated readers). | ❌ Visible (Attackers can monitor message timing and hostnames). | ✅ **Completely Blind**: Unauthorized readers receive `403 Forbidden` at the edge. |
 | **Traffic Spam / DoS** | ✅ Blocked (Unauthenticated posts are dropped at the edge). | ❌ Scanner spam reaches server and fills syslog with rejected HMAC warnings. | ✅ **Clean Logs**: Only valid traffic reaches the host listener. |
-| **Credential Breach: Leaked NTFY Token** | ❌ Vulnerable (Attacker has write access). | ✅ Protected (Attacker still lacks `FLEET_SECRET`). | ✅ **Protected**: An attacker with your NTFY token cannot execute updates without the private `FLEET_SECRET`. |
-| **Credential Breach: Leaked `FLEET_SECRET`** | ✅ Protected (Attacker lacks NTFY token). | ❌ Vulnerable (Attacker can sign payloads). | ✅ **Protected**: An attacker with your `FLEET_SECRET` is blocked from publishing at the NTFY gateway. |
+| **Credential Breach: Leaked NTFY Token** | ❌ Vulnerable (Attacker has write access). | ✅ Protected (Attacker still lacks `GROUP_SECRET`). | ✅ **Protected**: An attacker with your NTFY token cannot execute updates without the private `GROUP_SECRET`. |
+| **Credential Breach: Leaked `GROUP_SECRET`** | ✅ Protected (Attacker lacks NTFY token). | ❌ Vulnerable (Attacker can sign payloads). | ✅ **Protected**: An attacker with your `GROUP_SECRET` is blocked from publishing at the NTFY gateway. |
 
 To compromise a node, an adversary would have to breach **both** your private NTFY cloud subscription account and the server's local root filesystem (`0600 root:root`) simultaneously.
 
@@ -57,12 +57,12 @@ To compromise a node, an adversary would have to breach **both** your private NT
 
 ## 3. Cryptographic HMAC-SHA256 Action Buttons
 
-When using public NTFY servers or shared topics without paid server-side write restrictions, the pipeline provides end-to-end cryptographic payload authentication via `FLEET_SECRET`.
+When using public NTFY servers or shared topics without paid server-side write restrictions, the pipeline provides end-to-end cryptographic payload authentication via `GROUP_SECRET`.
 
 ### Complete Separation of Public Topics and Private Secrets
-The public NTFY topic endpoints and the `FLEET_SECRET` are generated as **two completely independent random values**:
+The public NTFY topic endpoints and the `GROUP_SECRET` are generated as **two completely independent random values**:
 - **Topic Namespace** (`https://ntfy.sh/<16_RANDOM_HEX_CHARS>-<SYSTEM_GROUP_NAME>-<SUBTOPIC>`): A public, high-entropy flat routing endpoint (max 64 chars) with separate functional subtopics (`-alerts`, `-reboot`, `-control`).
-- **`FLEET_SECRET`** (256-bit hex): A confidential, host-isolated signing key locked down (`0600 root:root`) in `/etc/conditional-reboot.conf.d/99-local.conf`.
+- **`GROUP_SECRET`** (256-bit hex): A confidential, host-isolated signing key locked down (`0600 root:root`) in `/etc/conditional-reboot.conf.d/99-local.conf`.
 
 The topic name is **never derived from, combined with, or related to** the secret. Even if an attacker monitors or intercepts the topic URL, zero knowledge of the signing key is leaked.
 
@@ -103,7 +103,7 @@ graph TD
     B -->|No / Anonymous| C[SECURITY VIOLATION: Drop & log alert]
     B -->|Yes| D{Matches Target Hostname?}
     D -->|No| E[Ignore cleanly: Destined for another node]
-    D -->|Yes| F{FLEET_SECRET Configured & Payload Signed?}
+    D -->|Yes| F{GROUP_SECRET Configured & Payload Signed?}
     F -->|No / Unsigned| G[SECURITY VIOLATION: Reject unsigned payload]
     F -->|Yes| H{Constant-Time HMAC Valid? Active or 24h Prev}
     H -->|Invalid Signature| I[SECURITY VIOLATION: Drop & log alert]
@@ -117,8 +117,8 @@ graph TD
 
 1. **Publisher Verification**: If an authenticating proxy or custom gateway forwards an authenticated `"username"` attribute, the listener verifies that it matches `NTFY_VALID_USER`. When using standard upstream NTFY servers (where publisher identity is explicitly suppressed from subscriber streams via `json:"-"`), authentication is enforced via mandatory cryptographic HMAC-SHA256 signatures.
 2. **Host-Target Verification**: The payload must explicitly match `${MY_HOSTNAME}` (or short hostname). Messages intended for other hosts are cleanly ignored.
-3. **Unconditional Authentication Requirement**: Unsigned payloads (`apply_all_updates` or `apply_updates:<host>`) and configurations lacking `FLEET_SECRET` are unconditionally rejected.
-4. **Constant-Time Signature Authenticity**: The listener verifies the HMAC-SHA256 hash against `FLEET_SECRET` (or `FLEET_SECRET_PREVIOUS` within the 24-hour rotation grace window) using `hmac.compare_digest()`.
+3. **Unconditional Authentication Requirement**: Unsigned payloads (`apply_all_updates` or `apply_updates:<host>`) and configurations lacking `GROUP_SECRET` are unconditionally rejected.
+4. **Constant-Time Signature Authenticity**: The listener verifies the HMAC-SHA256 hash against `GROUP_SECRET` (or `GROUP_SECRET_PREVIOUS` within the 24-hour rotation grace window) using `hmac.compare_digest()`.
 5. **Time-To-Live (TTL) Enforcement**: The embedded Unix timestamp is compared against current host time. If the payload is older than 24 hours (`86400s`) or skewed more than 5 minutes into the future (`<-300s`), it is rejected.
 6. **Persistent Anti-Replay Store**: Valid payloads are recorded by `<seed>:<signature>` in `/var/lib/updates-notify/consumed_nonces.json` (`chmod 0600 root:root`). Nonces persist across daemon restarts and host reboots, while stale nonces older than 86,400 seconds are automatically pruned on each write.
 
@@ -137,10 +137,10 @@ Action buttons operate via standard HTTP POST callbacks. Tapping the button caus
 - Your notification client also receives the message because it is subscribed to the topic.
 
 ### Why Is This NOT a Security Vulnerability?
-Even if an unauthorized third party monitors the public topic and intercepts this payload, it cannot be weaponized against your fleet:
+Even if an unauthorized third party monitors the public topic and intercepts this payload, it cannot be weaponized against your group:
 
 1. **One-Way Cryptographic Irreversibility**:
-   HMAC-SHA256 is a one-way hash function. It is mathematically impossible to deduce or reverse-engineer `FLEET_SECRET` from the signature string.
+   HMAC-SHA256 is a one-way hash function. It is mathematically impossible to deduce or reverse-engineer `GROUP_SECRET` from the signature string.
 2. **Single-Use Nonce / Persistent Anti-Replay Defense**:
    When the target node (`pond`) accepts the payload, it atomically records the nonce key (`bed7ec8f5aacb84e:<sig>`) into `/var/lib/updates-notify/consumed_nonces.json` (chmod `0600 root:root`). If an eavesdropper copies the exact string and posts it again, the node drops it immediately, even across simulated reboots or service restarts:
    ```text
@@ -149,7 +149,7 @@ Even if an unauthorized third party monitors the public topic and intercepts thi
 3. **Strict 24-Hour Expiration (TTL)**:
    The embedded Unix timestamp (`1792584058`) enforces a 24-hour expiration window. Any payload older than 24 hours is rejected automatically.
 4. **Tamper-Proof Host Targeting**:
-   An attacker cannot change the target host (e.g. changing `pond` to `lake`) or update the timestamp to bypass the TTL. Altering a single byte invalidates the HMAC signature. Without `FLEET_SECRET`, generating a valid replacement signature is impossible.
+   An attacker cannot change the target host (e.g. changing `pond` to `lake`) or update the timestamp to bypass the TTL. Altering a single byte invalidates the HMAC signature. Without `GROUP_SECRET`, generating a valid replacement signature is impossible.
 5. **No Arbitrary Remote Code Execution**:
    The listener never evaluates or executes the message content. It strictly validates the payload structure and only invokes `/usr/local/bin/apply-all-updates.sh`.
 
@@ -213,13 +213,13 @@ Non-root local users and unprivileged service accounts cannot read or traverse t
 
 ## 9. Configuring Cryptographic Secrets
 
-To enable HMAC-SHA256 signature verification on your fleet:
+To enable HMAC-SHA256 signature verification on your group:
 
 1. **Generate a site configuration with a unique secret**:
    ```bash
    ./runners/generate-topic.sh homelab eric
    ```
-   This generates `site-conf/homelab/99-local.conf` with a cryptographically random 256-bit `FLEET_SECRET` and timestamp `FLEET_SECRET_CREATED_DATE`.
+   This generates `site-conf/homelab/99-local.conf` with a cryptographically random 256-bit `GROUP_SECRET` and timestamp `GROUP_SECRET_CREATED_DATE`.
 
 2. **Deploy to target hosts**:
    ```bash
@@ -238,9 +238,9 @@ For scheduled rotations without disrupting active mobile notifications:
 ./runners/generate-topic.sh --rotate-secret homelab
 ```
 
-- **Dual-Key Staging**: Shifts the current key to `FLEET_SECRET_PREVIOUS` and sets a new `FLEET_SECRET`.
-- **Self-Revoking Grace Window**: The listener accepts buttons signed by `FLEET_SECRET_PREVIOUS` only while:
-  $$\text{Current Time} < \text{FLEET\_SECRET\_CREATED\_DATE} + 24\text{ hours}$$
+- **Dual-Key Staging**: Shifts the current key to `GROUP_SECRET_PREVIOUS` and sets a new `GROUP_SECRET`.
+- **Self-Revoking Grace Window**: The listener accepts buttons signed by `GROUP_SECRET_PREVIOUS` only while:
+  $$\text{Current Time} < \text{GROUP\_SECRET\_CREATED\_DATE} + 24\text{ hours}$$
   After 24 hours, the previous secret automatically expires in code—no secondary cleanup required.
 - **Service Restart**: The tool prompts to restart `remote-update-listener.service`.
 
@@ -255,7 +255,7 @@ Or using the runner wrapper:
 ./runners/generate-topic.sh --rotate-emergency homelab
 ```
 
-- **Zero Grace Window**: Immediately purges `FLEET_SECRET_PREVIOUS` and generates a fresh `FLEET_SECRET`.
+- **Zero Grace Window**: Immediately purges `GROUP_SECRET_PREVIOUS` and generates a fresh `GROUP_SECRET`.
 - **Replay Cache Flush**: Clears `/var/lib/updates-notify/consumed_nonces.json`.
 - **Immediate Lockout**: Prompts to immediately restart `remote-update-listener.service`. Any subsequent attempt to trigger an update using the old secret fails instantly with a `SECURITY VIOLATION`.
 

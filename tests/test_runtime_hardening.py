@@ -73,9 +73,9 @@ class ListenerRobustnessTests(unittest.TestCase):
             "NTFY_CMD_TOPIC": "control-topic",
             "NTFY_VALID_USER": "operator",
             "NTFY_TOKEN": "",
-            "FLEET_SECRET": secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(now),
+            "GROUP_SECRET": secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(now),
         }
 
     def test_stream_continues_from_malformed_line_to_valid_event(self):
@@ -224,9 +224,9 @@ class CryptoAndNonceTests(unittest.TestCase):
         now = int(time.time())
         secret = "d" * 64
         config = {
-            "FLEET_SECRET": secret,
-            "FLEET_SECRET_PREVIOUS": "",
-            "FLEET_SECRET_CREATED_DATE": str(now),
+            "GROUP_SECRET": secret,
+            "GROUP_SECRET_PREVIOUS": "",
+            "GROUP_SECRET_CREATED_DATE": str(now),
         }
         for payload in (
             "apply_all_updates",
@@ -268,16 +268,16 @@ class CryptoAndNonceTests(unittest.TestCase):
 
     def test_array_secrets_are_cleanly_rejected(self):
         valid, reason = verify_payload(
-            "apply_updates:h:1:2:3", {"FLEET_SECRET": ["x"]}, my_hostname="h"
+            "apply_updates:h:1:2:3", {"GROUP_SECRET": ["x"]}, my_hostname="h"
         )
         self.assertFalse(valid)
-        self.assertIn("FLEET_SECRET must be a string", reason)
+        self.assertIn("GROUP_SECRET must be a string", reason)
 
         now = int(time.time())
         config = {
-            "FLEET_SECRET": "secret",
-            "FLEET_SECRET_PREVIOUS": ["x"],
-            "FLEET_SECRET_CREATED_DATE": str(now),
+            "GROUP_SECRET": "secret",
+            "GROUP_SECRET_PREVIOUS": ["x"],
+            "GROUP_SECRET_CREATED_DATE": str(now),
         }
         valid, reason = verify_payload(
             f"apply_updates:h:{now}:seed:bad",
@@ -286,7 +286,7 @@ class CryptoAndNonceTests(unittest.TestCase):
             current_time=now,
         )
         self.assertFalse(valid)
-        self.assertIn("FLEET_SECRET_PREVIOUS must be a string", reason)
+        self.assertIn("GROUP_SECRET_PREVIOUS must be a string", reason)
 
     def test_corrupt_nonce_store_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -299,9 +299,9 @@ class CryptoAndNonceTests(unittest.TestCase):
             now = int(time.time())
             secret = "b" * 64
             config = {
-                "FLEET_SECRET": secret,
-                "FLEET_SECRET_PREVIOUS": "",
-                "FLEET_SECRET_CREATED_DATE": str(now),
+                "GROUP_SECRET": secret,
+                "GROUP_SECRET_PREVIOUS": "",
+                "GROUP_SECRET_CREATED_DATE": str(now),
             }
             payload = create_signed_payload(secret, "host", now, "seed")
             valid, reason = verify_payload(
