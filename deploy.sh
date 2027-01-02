@@ -54,6 +54,19 @@ set -- "${POSITIONAL[@]}"
 SYSTEM_GROUP_ARG="${1:-}"
 TARGET_HOST="${2:-}"
 
+# Validate inputs before they are embedded in remote SSH command strings.
+# Mirrors validate_group_name() in src/updates_notify/topic_manager.py.
+GROUP_RE='^[a-zA-Z0-9._-]{1,39}$'
+HOST_RE='^([-_+.a-zA-Z0-9]+@)?[a-zA-Z0-9._-]+$'
+if [[ -n "${SYSTEM_GROUP_ARG}" && ! "${SYSTEM_GROUP_ARG}" =~ ${GROUP_RE} ]]; then
+    echo "Error: invalid system group name '${SYSTEM_GROUP_ARG}' (use letters, numbers, dots, hyphens, underscores; max 39 chars)." >&2
+    exit 1
+fi
+if [[ -n "${TARGET_HOST}" && ! "${TARGET_HOST}" =~ ${HOST_RE} ]]; then
+    echo "Error: invalid target host '${TARGET_HOST}'." >&2
+    exit 1
+fi
+
 # Remote config inspection modes run on the workstation as a normal user.
 if [[ $FETCH_CONFIG -eq 1 || $DIFF_CONFIG -eq 1 ]]; then
     if [[ -z "${SYSTEM_GROUP_ARG}" || -z "${TARGET_HOST}" ]]; then
@@ -73,13 +86,17 @@ if [[ $FETCH_CONFIG -eq 1 || $DIFF_CONFIG -eq 1 ]]; then
     elif [[ -n "${SUDO_PASSWORD_FILE:-}" && -f "${SUDO_PASSWORD_FILE}" ]]; then
         pw="$(cat "${SUDO_PASSWORD_FILE}")"
     fi
+    # Args are validated above (GROUP_RE/HOST_RE); shellcheck-disable SC2029
+    # because expansion on the client side is intentional and now safe.
+    # shellcheck disable=SC2029
     if [[ -n "${pw}" ]]; then
-        printf '%s\n' "${pw}" | ssh "${TARGET_HOST}" "sudo -S -p '' cat '${REMOTE_CONF}'" > "${TMP_REMOTE}" || {
+        printf '%s\n' "${pw}" | ssh "${TARGET_HOST}" "sudo -S -p '' cat ${REMOTE_CONF}" > "${TMP_REMOTE}" || {
             echo "Error: could not fetch remote config (need SSH access; sudo password required)." >&2
             exit 1
         }
     else
-        ssh "${TARGET_HOST}" "sudo -n cat '${REMOTE_CONF}'" > "${TMP_REMOTE}" 2>/dev/null || {
+        # shellcheck disable=SC2029
+        ssh "${TARGET_HOST}" "sudo -n cat ${REMOTE_CONF}" > "${TMP_REMOTE}" 2>/dev/null || {
             echo "Error: could not fetch remote config (passwordless sudo required, or set SUDO_PASSWORD/SUDO_PASSWORD_FILE)." >&2
             exit 1
         }
@@ -131,6 +148,7 @@ if [[ -n "${TARGET_HOST}" ]]; then
     done
     if [[ -f "${LOCAL_PROFILE}" ]]; then
         echo "-> Pushing site profile ${LOCAL_PROFILE} to ${TARGET_HOST} ..."
+        # shellcheck disable=SC2029
         ssh "${TARGET_HOST}" "mkdir -p ~/Projects/updates-notify/site-conf/${SYSTEM_GROUP_ARG}"
         scp -q "${LOCAL_PROFILE}" "${TARGET_HOST}:~/Projects/updates-notify/site-conf/${SYSTEM_GROUP_ARG}/99-local.conf"
     else
@@ -146,10 +164,12 @@ if [[ -n "${TARGET_HOST}" ]]; then
     elif [[ -n "${SUDO_PASSWORD_FILE:-}" && -f "${SUDO_PASSWORD_FILE}" ]]; then
         pw="$(cat "${SUDO_PASSWORD_FILE}")"
     fi
+    # shellcheck disable=SC2029
     if [[ -n "${pw}" ]]; then
-        printf '%s\n' "${pw}" | ssh "${TARGET_HOST}" "sudo -S -p '' ~/Projects/updates-notify/deploy.sh --yes '${SYSTEM_GROUP_ARG}'"
+        printf '%s\n' "${pw}" | ssh "${TARGET_HOST}" "sudo -S -p '' ~/Projects/updates-notify/deploy.sh --yes ${SYSTEM_GROUP_ARG}"
     else
-        ssh -t "${TARGET_HOST}" "sudo ~/Projects/updates-notify/deploy.sh --yes '${SYSTEM_GROUP_ARG}'"
+        # shellcheck disable=SC2029
+        ssh -t "${TARGET_HOST}" "sudo ~/Projects/updates-notify/deploy.sh --yes ${SYSTEM_GROUP_ARG}"
     fi
     echo "==> Remote deployment to ${TARGET_HOST} complete!"
     exit 0
@@ -368,14 +388,13 @@ if [[ -z "${SYSTEM_GROUP}" ]]; then
 
     shopt -s nullglob
     available_groups=()
-    local search_roots=()
+    search_roots=()
 
     if [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
-        local user_home
         user_home="$(getent passwd "${SUDO_USER}" | cut -d: -f6)"
         [[ -n "${user_home}" && -d "${user_home}/.config/updates-notify/site-conf" ]] && search_roots+=("${user_home}/.config/updates-notify/site-conf")
     fi
-    local xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
+    xdg_base="${XDG_CONFIG_HOME:-${HOME}/.config}"
     [[ -d "${xdg_base}/updates-notify/site-conf" ]] && search_roots+=("${xdg_base}/updates-notify/site-conf")
     [[ -d "${REPO_DIR}/site-conf" ]] && search_roots+=("${REPO_DIR}/site-conf")
 
@@ -384,7 +403,7 @@ if [[ -z "${SYSTEM_GROUP}" ]]; then
             dir_name="$(basename "${dir}")"
             conf_files=("${dir}"*.conf)
             if (( ${#conf_files[@]} > 0 )); then
-                local exists=0
+                exists=0
                 for g in "${available_groups[@]}"; do
                     [[ "${g}" == "${dir_name}" ]] && exists=1 && break
                 done
